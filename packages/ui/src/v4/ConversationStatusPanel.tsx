@@ -4,6 +4,7 @@ import {
   forwardRef,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -100,6 +101,14 @@ import {
   buildConversationGoalIterationSummaries,
   getConversationGoalElapsedSeconds,
 } from "@/v4/conversationGoalSummaryModel.js";
+import { StatusCapsule, StatusCapsuleContext } from "@/v4/StatusCapsule.js";
+import { KnowledgeStatusCapsule } from "@/v4/KnowledgeStatusCapsule.js";
+import { useFeatureKnowledgeUsage } from "@/hooks/useFeatureKnowledgeUsage.js";
+import {
+  AgentResultBadge,
+  WorkflowAgentFace,
+} from "@/components/workflow-timeline/WorkflowAgentFace.js";
+import { buildConversationStatusCapsuleSummaries } from "@/v4/conversationStatusCapsuleModel.js";
 
 // 官方从本文件导出 ComposerStatusRow；实现按单文件行数约束拆在 ComposerStatusRow.tsx，
 // re-export 保持 SessionPane / ConversationComposer 的官方同款导入路径。
@@ -118,6 +127,11 @@ interface ConversationStatusPanelProps {
   plan?: PlanState | null;
   backgroundWorks?: readonly BackgroundWorkSummary[];
   runningSubagents?: readonly ZCodeSessionRunningSubagent[];
+  /**
+   * 本会话全部子会话 id（`snapshot.subagents.childSessionIds`，含已结束）。
+   * 知识库用量按父 + 子会话集合聚合；已结束子智能体的用量不能随 running 投影清空而丢失。
+   */
+  subagentSessionIds?: readonly string[];
   /** 本会话 `snapshot.workflowRuns.runs`；与 backgroundWorks 在模型层按 workId ≡ runId 联接。 */
   workflowRuns?: readonly WorkflowRunState[];
   /**
@@ -159,6 +173,7 @@ interface ConversationStatusPanelProps {
 const EMPTY_BACKGROUND_WORKS: readonly BackgroundWorkSummary[] = [];
 const EMPTY_RUNNING_SUBAGENTS: readonly ZCodeSessionRunningSubagent[] = [];
 const EMPTY_WORKFLOW_RUNS: readonly WorkflowRunState[] = [];
+const EMPTY_SUBAGENT_SESSION_IDS: readonly string[] = [];
 
 function formatDurationUnits(
   totalSeconds: number,
@@ -1318,6 +1333,7 @@ function WorkflowStatusSection({
 }
 
 function SubagentStatusSection({
+  defaultOpen = false,
   endedSubagentCount,
   onCancelBackgroundWork,
   onOpenChange,
@@ -1330,6 +1346,8 @@ function SubagentStatusSection({
   title,
   subagents,
 }: {
+  /** 胶囊 popover 内复用本分区时默认展开；面板内保持默认折叠。 */
+  defaultOpen?: boolean;
   endedSubagentCount: number;
   onCancelBackgroundWork?: (workId: string) => void;
   onOpenChange?: (open: boolean) => void;
@@ -1362,7 +1380,7 @@ function SubagentStatusSection({
   return (
     <StatusSection
       section="agent"
-      defaultOpen={false}
+      defaultOpen={defaultOpen}
       open={open}
       onOpenChange={onOpenChange}
       separated={separated}
@@ -1532,6 +1550,32 @@ function EndedSubagentDirectoryRow({
           : undefined
       }
     />
+  );
+}
+
+/**
+ * 胶囊 popover 底部「展开状态」入口：关闭 popover 并切换到完整分区面板，
+ * 保证 git / goal / 终端 / workflow 等既有分区在胶囊形态下仍可达（不删现有面板功能）。
+ * 缺回调即整行缺席：一个点了没反应的入口比没有入口更糟。
+ */
+function CapsulePanelExpandRow({ onOpen }: { onOpen?: () => void }) {
+  const { intl } = useZCodeIntl();
+  if (!onOpen) return null;
+  return (
+    <div className="border-t border-[var(--color-border)] pt-2">
+      <Button
+        type="button"
+        variant="ghost"
+        data-testid="status-capsule-open-panel"
+        className="h-8 w-full justify-start gap-2 rounded-lg border-0 px-2 text-left text-ui-base"
+        onClick={onOpen}
+      >
+        <Maximize2Icon className="size-4" />
+        <span className="min-w-0 flex-1 text-left">
+          {intl.formatMessage({ id: "chat.summaryPanel.showPanel" })}
+        </span>
+      </Button>
+    </div>
   );
 }
 
@@ -1720,6 +1764,7 @@ function ConversationStatusPanelImpl({
   plan,
   backgroundWorks = EMPTY_BACKGROUND_WORKS,
   runningSubagents = EMPTY_RUNNING_SUBAGENTS,
+  subagentSessionIds = EMPTY_SUBAGENT_SESSION_IDS,
   workflowRuns = EMPTY_WORKFLOW_RUNS,
   endedWorkflowRunCount = 0,
   endedSubagentCount = 0,
@@ -1749,6 +1794,17 @@ function ConversationStatusPanelImpl({
   className,
 }: ConversationStatusPanelProps) {
   const isOfficeMode = useIsOfficeMode();
+  // dock 两条路径都把本面板渲染在 ComposerStatusRow 内；context 存在即底部状态行形态。
+  const capsuleContext = useContext(StatusCapsuleContext);
+  // 知识库用量（spec「知识库状态胶囊」）：父 + 全部子会话（含已结束）聚合；
+  // 仅 dock 胶囊形态启用查询/轮询，panel / 浮层形态不产生 usage 请求。
+  const usageSessionIds = useMemo(
+    () => [parentSessionId, ...subagentSessionIds].filter((id): id is string => Boolean(id)),
+    [parentSessionId, subagentSessionIds],
+  );
+  const knowledgeUsage = useFeatureKnowledgeUsage(usageSessionIds, {
+    enabled: capsuleContext != null,
+  });
   const miniMeasureRef = useRef<HTMLDivElement | null>(null);
   const [miniWidth, setMiniWidth] = useState(320);
   const model = useMemo(
@@ -1855,12 +1911,123 @@ function ConversationStatusPanelImpl({
     return () => observer.disconnect();
   }, [model]);
 
+  // 官方同款胶囊摘要：数据全部来自既有面板模型与已结束目录门禁，不新造数据链。
+  const capsuleSummaries = buildConversationStatusCapsuleSummaries({
+    plan: model.plan
+      ? {
+          completedCount: model.plan.completedCount,
+          totalCount: model.plan.totalCount,
+          hasInProgress: model.plan.items.some((item) => item.status === "inProgress"),
+        }
+      : null,
+    runningSubagentCount: model.runningSubagentWorks.length,
+    endedSubagentCount: canRenderEndedAgents ? endedSubagentCount : 0,
+  });
+  // dock 胶囊形态：仅当渲染于 ComposerStatusRow 内且收起（mini）、且存在计划 / 子智能体 /
+  // 知识库用量任一数据时，用官方同款胶囊替代 mini 摘要；其余场景保留既有 mini 摘要与面板行为。
+  // 知识库胶囊单独开门：无计划 / 子智能体但实际用过知识库的会话也要能看到用量入口。
+  const dockCapsuleMode =
+    capsuleContext != null &&
+    variant === "mini" &&
+    (capsuleSummaries.todo != null ||
+      capsuleSummaries.agent != null ||
+      knowledgeUsage.total > 0);
+
   // `model.hasContent` 只认**活的**内容（模型手上的投影都是活状态），所以「只剩历史」的
   // 会话会连整个胶囊一起消失——而那正是重启后打开一条旧对话的样子，run 目录的入口于是又没了。
   // 已结束的 run 因此单独开这道门。（Agents 的已结束行有同一个洞：`endedSubagentCount` 也
-  // 没进 `hasContent`。那是既有行为，不在本轮一起翻。）
-  if (!model.hasContent && !canRenderEndedWorkflows) {
+  // 没进 `hasContent`。那是既有行为，不在本轮一起翻。）dock 胶囊形态下子智能体「已完成」
+  // 胶囊单独开门，保证重启后仍能看到已结束计数。
+  if (!dockCapsuleMode && !model.hasContent && !canRenderEndedWorkflows) {
     return null;
+  }
+
+  if (dockCapsuleMode && capsuleContext) {
+    // 导航前关闭 popover：子会话标签切换只隐藏 forceMount 内容，不卸载，避免失去锚点。
+    const closeOnNavigate = <Args extends unknown[]>(
+      action: ((...args: Args) => void) | undefined,
+    ) =>
+      action
+        ? (...args: Args) => {
+            capsuleContext.setOpen(null);
+            action(...args);
+          }
+        : undefined;
+    const openFullPanel = onVariantChange
+      ? () => {
+          capsuleContext.setOpen(null);
+          onVariantChange("panel");
+        }
+      : undefined;
+    return (
+      <>
+        {capsuleSummaries.todo ? (
+          <StatusCapsule
+            id="todo"
+            icon={
+              capsuleSummaries.todo.status === "completed" ? (
+                <CheckCircle2Icon className="size-4 text-[var(--color-success)]" />
+              ) : (
+                <ListChecksIcon className="size-4" />
+              )
+            }
+            label={intl.formatMessage({ id: capsuleSummaries.todo.labelId })}
+            secondary={`${capsuleSummaries.todo.completedCount}/${capsuleSummaries.todo.totalCount}`}
+          >
+            <PlanStatusSection model={model} popoverSide="bottom" separated={false} />
+            <CapsulePanelExpandRow onOpen={openFullPanel} />
+          </StatusCapsule>
+        ) : null}
+        {capsuleSummaries.agent ? (
+          <StatusCapsule
+            id="activity"
+            // 本仓库 activity 胶囊只聚合子智能体（官方还含 bash / workflow，见 spec 差异）。
+            dataAttributes={{
+              "data-background-subagent-count": capsuleSummaries.agent.runningCount,
+              "data-background-total-count": capsuleSummaries.agent.runningCount,
+            }}
+            icon={
+              <span className="relative flex size-4 shrink-0">
+                <WorkflowAgentFace
+                  avatarIndex={undefined}
+                  name={model.runningSubagentWorks[0]?.title ?? "subagent"}
+                  status={capsuleSummaries.agent.state === "completed" ? "done" : "running"}
+                  className="relative size-4 min-h-4! min-w-4!"
+                />
+                {capsuleSummaries.agent.state !== "running" ? (
+                  <svg
+                    aria-hidden
+                    className="pointer-events-none absolute bottom-0 left-0 size-4 overflow-visible"
+                    viewBox="0 0 20 20"
+                  >
+                    <AgentResultBadge
+                      result={capsuleSummaries.agent.state === "completed" ? "completed" : "failed"}
+                    />
+                  </svg>
+                ) : null}
+              </span>
+            }
+            label={intl.formatMessage({ id: capsuleSummaries.agent.labelId })}
+            secondary={capsuleSummaries.agent.count}
+          >
+            <SubagentStatusSection
+              defaultOpen
+              title={intl.formatMessage({ id: "chat.statusPanel.agents" })}
+              subagents={model.runningSubagentWorks}
+              endedSubagentCount={canRenderEndedAgents ? endedSubagentCount : 0}
+              onCancelBackgroundWork={onCancelBackgroundWork}
+              separated={false}
+              parentSessionId={parentSessionId}
+              rootSessionId={rootSessionId}
+              onOpenSubagentSession={closeOnNavigate(onOpenSubagentSession)}
+              onOpenSubagentDirectory={closeOnNavigate(onOpenSubagentDirectory)}
+            />
+            <CapsulePanelExpandRow onOpen={openFullPanel} />
+          </StatusCapsule>
+        ) : null}
+        <KnowledgeStatusCapsule usage={knowledgeUsage} />
+      </>
+    );
   }
 
   return (

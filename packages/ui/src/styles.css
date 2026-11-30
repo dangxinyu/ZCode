@@ -56,6 +56,8 @@ body,
 
 :root {
   --ui-font-size: 14px;
+  /* 官方状态胶囊软阴影：默认主题无阴影，仅 zai-light 主题启用（与官方一致）。 */
+  --shadow-composer-soft: 0 0 #0000;
 }
 
 body {
@@ -466,6 +468,7 @@ body {
 }
 
 .theme-zai-light {
+  --shadow-composer-soft: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
   --animated-gradient-text-strong: rgba(13, 13, 13, 1);
   --animated-gradient-text-soft: rgba(13, 13, 13, 0.22);
   --color-background: #f8f8f8;

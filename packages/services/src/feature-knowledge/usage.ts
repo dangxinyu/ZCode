@@ -1,5 +1,6 @@
 // 知识库调用记录（spec usage）：append-only 写入 + 按会话集合查询。
 // 唯一写入者是 host 服务（工具链路携带 sessionId 时记录）；MCP ro 直读与 UI 搜索框不记。
+// feature 维度（migration 0006）：read/propose 附带目标功能点 id/name；search 与旧行为 NULL。
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { FeatureKbUsage, KbUsageTool } from "./types.js";
@@ -13,16 +14,32 @@ interface UsageRow {
   workspace_key: string;
   tool: KbUsageTool;
   created_at: number;
+  feature_id: string | null;
+  feature_name: string | null;
 }
 
 export function insertKbUsage(
   db: DatabaseSync,
-  input: { sessionId: string; workspaceKey?: string; tool: KbUsageTool },
+  input: {
+    sessionId: string;
+    workspaceKey?: string;
+    tool: KbUsageTool;
+    featureId?: string | null;
+    featureName?: string | null;
+  },
 ): void {
   db.prepare(
-    `INSERT INTO feature_kb_usage (id, session_id, workspace_key, tool, created_at)
-     VALUES(?,?,?,?,?)`,
-  ).run(randomUUID(), input.sessionId, input.workspaceKey ?? "", input.tool, Date.now());
+    `INSERT INTO feature_kb_usage (id, session_id, workspace_key, tool, created_at, feature_id, feature_name)
+     VALUES(?,?,?,?,?,?,?)`,
+  ).run(
+    randomUUID(),
+    input.sessionId,
+    input.workspaceKey ?? "",
+    input.tool,
+    Date.now(),
+    input.featureId ?? null,
+    input.featureName ?? null,
+  );
 }
 
 export function listKbUsage(db: DatabaseSync, sessionIds: readonly string[]): FeatureKbUsage[] {
@@ -44,5 +61,7 @@ export function listKbUsage(db: DatabaseSync, sessionIds: readonly string[]): Fe
     workspaceKey: row.workspace_key,
     tool: row.tool,
     createdAt: row.created_at,
+    featureId: row.feature_id ?? null,
+    featureName: row.feature_name ?? null,
   }));
 }

@@ -106,6 +106,13 @@ const FEATURE_KB_USAGE_SQL = `
     ON feature_kb_usage(session_id, created_at DESC);
 `;
 
+// 0006：usage 增 feature 维度（底部知识库胶囊要展示用过的功能点）。read/propose 记录
+// 目标功能点 id/name；search 与旧记录保持 NULL（可空列，不改 0005 冻结语义）。
+const FEATURE_KB_USAGE_FEATURE_SQL = `
+  ALTER TABLE feature_kb_usage ADD COLUMN feature_id TEXT;
+  ALTER TABLE feature_kb_usage ADD COLUMN feature_name TEXT;
+`;
+
 const definitions = [
   {
     id: "0001_feature_knowledge_init",
@@ -131,6 +138,11 @@ const definitions = [
     id: "0005_feature_kb_usage",
     checksumInput: [FEATURE_KB_USAGE_SQL],
     sql: FEATURE_KB_USAGE_SQL,
+  },
+  {
+    id: "0006_feature_kb_usage_feature",
+    checksumInput: [FEATURE_KB_USAGE_FEATURE_SQL],
+    sql: FEATURE_KB_USAGE_FEATURE_SQL,
   },
 ] as const;
 

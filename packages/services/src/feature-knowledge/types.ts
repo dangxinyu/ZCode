@@ -22,6 +22,9 @@ export interface FeatureKbUsage {
   workspaceKey: string;
   tool: KbUsageTool;
   createdAt: number;
+  /** read/propose 目标功能点（migration 0006）；search 与旧记录为 null。 */
+  featureId: string | null;
+  featureName: string | null;
 }
 
 /** 工具链路的 usage 记录上下文：sessionId 在场才记录；recall 由自动召回显式标记。 */

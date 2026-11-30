@@ -1,25 +1,11 @@
 /**
  * composer 上方状态胶囊行（自官方 v4/ConversationStatusPanel.tsx 的 ComposerStatusRow 搬移）。
- * 只负责居中排布、共享展开身份与窄宽度折叠测量；不复制会话状态。
+ * 只负责居中排布与窄宽度折叠测量；共享展开身份 context 由 StatusCapsule.tsx 提供
+ * （官方同款单一所有者），不复制会话状态。
  * 经 ConversationStatusPanel.tsx re-export，保持官方导入路径。
  */
-import {
-  createContext,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-} from "react";
-
-// 胶囊只共享展开身份，不复制会话状态；同一输入框一次只打开一个详情。
-const StatusCapsuleContext = createContext<{
-  hiddenLabels: readonly string[];
-  open: string | null;
-  setOpen: Dispatch<SetStateAction<string | null>>;
-} | null>(null);
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { StatusCapsuleContext } from "@/v4/StatusCapsule.js";
 
 export function ComposerStatusRow({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -59,7 +45,7 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
       const next = sizes
         .filter(
           (item) =>
-            ["todo", "git", "activity"].includes(item.id) &&
+            ["todo", "git", "activity", "knowledge"].includes(item.id) &&
             (total > element.clientWidth + 0.5 || item.full > item.max + 0.5),
         )
         .map((item) => item.id);

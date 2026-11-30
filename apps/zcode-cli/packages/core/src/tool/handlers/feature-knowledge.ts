@@ -120,7 +120,7 @@ export const searchFeaturesToolEntry: ToolEntry = {
     description:
       "Search the feature knowledge base for living documents about feature points. Recall runs over literal text, deposited aliases (synonyms/slang/English), and code anchors (paths/symbols) in parallel; any layer hitting returns the feature. STANDING RULE: before analyzing a requirement, bug, or review, call this first to locate the owning feature point; also use it BEFORE distilling knowledge to find whether a feature point already exists.",
     modelInstructions: [
-      "Proactive recall: when the user asks you to analyze/investigate/fix anything, search this knowledge base first (even if an auto-recall reminder is present, re-search with your own refined terms when the reminder looks off-target).",
+      "Proactive recall: when the user asks you to analyze/investigate/fix anything, judge whether the knowledge base is relevant and search it first with your own terms (name keywords / aliases / code paths); no per-turn auto reminder is injected, so initiating the search is your responsibility.",
       "Try the user's actual phrasing first; if it misses, retry with synonyms, the English term, or a code file path you hold. Code-path reverse lookup is a first-class search.",
       "Each hit reports which layer matched (lexical/alias/anchor/vector). semanticEnabled=false means semantic recall is not configured — lexical+alias+anchor still work.",
       "Read the full document with ReadFeatureDoc before deciding to merge into an existing feature or create a new one.",
@@ -166,6 +166,7 @@ export const readFeatureDocToolEntry: ToolEntry = {
     description:
       "Read the complete living document of a feature point (by id from SearchFeatures), plus its relations and version summaries. The document is the single current truth; older versions are retained for rollback only.",
     modelInstructions: [
+      "Proactive but targeted read: when this turn gives a substantive conclusion, root-cause analysis, or code change about a business feature, SearchFeatures then ReadFeatureDoc that one feature's living doc before answering/acting — do not wait for the user to ask. Read only the relevant hit(s), not all recall hits; skip reading for chit-chat or clearly unrelated questions to avoid wasting tokens.",
       "Read the old document fully before rewriting: merge-on-write is section-scoped — rewrite only the sections relevant to this work (dedupe/compress within them), keep unrelated sections verbatim, never append a new section.",
       "Preserve fidelity fields when rewriting: code paths, decision rationale (why), and pitfalls must not be lost.",
     ],

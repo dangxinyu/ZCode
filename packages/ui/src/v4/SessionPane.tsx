@@ -4563,6 +4563,7 @@ export function SessionPane({
       plan={snapshot?.plan ?? null}
       backgroundWorks={snapshot?.backgroundWorks ?? []}
       runningSubagents={subagents.running}
+      subagentSessionIds={subagents.childSessionIds}
       workflowRuns={snapshot?.workflowRuns?.runs ?? []}
       endedSubagentCount={subagents.endedTotal}
       rootSessionId={rootSessionId ?? sessionId ?? undefined}

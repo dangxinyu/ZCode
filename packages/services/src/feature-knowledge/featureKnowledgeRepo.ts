@@ -139,7 +139,7 @@ export class FeatureKnowledgeRepo {
   listFeaturesNeedingEmbed(model: string): Feature[] {
     return listFeaturesNeedingEmbed(this.getDatabase(), model);
   }
-  /** 知识库调用记录读侧：按会话 id 集合返回 usage 行（会话信息侧栏聚合数据源）。 */
+  /** 知识库调用记录读侧：按会话 id 集合返回 usage 行（底部知识库胶囊聚合数据源）。 */
   listUsage(sessionIds: readonly string[]): FeatureKbUsage[] {
     return listKbUsage(this.getDatabase(), sessionIds);
   }
@@ -150,6 +150,8 @@ export class FeatureKnowledgeRepo {
     sessionId: string;
     workspaceKey?: string;
     tool: KbUsageTool;
+    featureId?: string | null;
+    featureName?: string | null;
   }): Promise<void> {
     await this.ensureReady();
     await this.enqueueWrite(() => insertKbUsage(this.getDatabase(), input));
@@ -239,7 +241,14 @@ export class FeatureKnowledgeRepo {
         `INSERT INTO feature_versions
           (feature_id, version, doc_md, change_summary, source_json, created_at)
          VALUES(?,?,?,?,?,?)`,
-      ).run(featureId, version, docMd, proposal.changeSummary, JSON.stringify(proposal.source), now);
+      ).run(
+        featureId,
+        version,
+        docMd,
+        proposal.changeSummary,
+        JSON.stringify(proposal.source),
+        now,
+      );
 
       db.prepare(
         `INSERT INTO features
@@ -276,7 +285,9 @@ export class FeatureKnowledgeRepo {
           featureId,
           now,
         );
-        db.prepare("DELETE FROM feature_relations WHERE from_id=? AND kind='part_of'").run(featureId);
+        db.prepare("DELETE FROM feature_relations WHERE from_id=? AND kind='part_of'").run(
+          featureId,
+        );
         db.prepare(
           "INSERT OR IGNORE INTO feature_relations (from_id, to_id, kind, created_at) VALUES(?,?, 'part_of', ?)",
         ).run(featureId, parentId, now);
@@ -328,12 +339,16 @@ export class FeatureKnowledgeRepo {
               throw new FeatureKnowledgeError(KB_ERROR_CODES.invalidInput, "层级成环");
             }
             const row = db
-              .prepare("SELECT to_id FROM feature_relations WHERE from_id=? AND kind='part_of' LIMIT 1")
+              .prepare(
+                "SELECT to_id FROM feature_relations WHERE from_id=? AND kind='part_of' LIMIT 1",
+              )
               .get(cursor) as { to_id: string } | undefined;
             cursor = row?.to_id ?? null;
           }
         }
-        db.prepare("DELETE FROM feature_relations WHERE from_id=? AND kind='part_of'").run(featureId);
+        db.prepare("DELETE FROM feature_relations WHERE from_id=? AND kind='part_of'").run(
+          featureId,
+        );
         if (parentFeatureId) {
           db.prepare(
             "INSERT INTO feature_relations (from_id, to_id, kind, created_at) VALUES(?,?, 'part_of', ?)",

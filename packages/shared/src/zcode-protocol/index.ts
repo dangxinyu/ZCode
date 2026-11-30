@@ -4063,7 +4063,9 @@ export type ZCodeFeatureKnowledgeProposeProtocolResult = z.infer<
   typeof zcodeFeatureKnowledgeProposeResultSchema
 >;
 
-// 知识库调用记录查询（会话信息侧栏数据源）：按会话 id 集合返回 usage 行。
+// 知识库调用记录查询（底部知识库胶囊数据源）：按会话 id 集合返回 usage 行。
+// featureId/featureName 为 additive optional（migration 0006）：read/propose 带目标功能点，
+// search 与旧 host 记录缺省/null，读侧兼容。
 export const zcodeFeatureKnowledgeUsageRowSchema = z
   .object({
     id: nonEmptyString,
@@ -4071,6 +4073,8 @@ export const zcodeFeatureKnowledgeUsageRowSchema = z
     workspaceKey: z.string(),
     tool: z.enum(["search", "read", "propose", "recall"]),
     createdAt: z.number().int().nonnegative(),
+    featureId: nonEmptyString.nullable().optional(),
+    featureName: z.string().nullable().optional(),
   })
   .strict();
 export const zcodeFeatureKnowledgeListUsageParamsSchema = z

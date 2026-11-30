@@ -113,11 +113,22 @@ export function createFeatureKnowledgeService(options: {
   };
 
   // usage best-effort（spec）：sessionId 在场才记录；写失败仅 warn，不阻断主流程、不发广播。
-  const recordUsage = (tool: KbUsageTool, context?: KbUsageContext): void => {
+  // feature 维度（migration 0006）：read/propose 由调用点传入目标功能点；search 不记 feature。
+  const recordUsage = (
+    tool: KbUsageTool,
+    context?: KbUsageContext,
+    feature?: { featureId?: string | null; featureName?: string | null },
+  ): void => {
     const sessionId = context?.sessionId?.trim();
     if (!sessionId) return;
     void repo
-      .recordUsage({ sessionId, workspaceKey: context?.workspaceKey, tool })
+      .recordUsage({
+        sessionId,
+        workspaceKey: context?.workspaceKey,
+        tool,
+        featureId: feature?.featureId,
+        featureName: feature?.featureName,
+      })
       .catch((error) => {
         logger.warn("KB usage record failed", {
           event: "feature-knowledge.usage.failed",
@@ -193,7 +204,10 @@ export function createFeatureKnowledgeService(options: {
       await repo.ensureReady();
       return repo.listFeatures(domain);
     },
-    async searchFeatures(query: string, context?: KbUsageContext): Promise<FeatureKnowledgeSearchResult> {
+    async searchFeatures(
+      query: string,
+      context?: KbUsageContext,
+    ): Promise<FeatureKnowledgeSearchResult> {
       await repo.ensureReady();
       const result = await searchWithVector(query);
       // 自动召回仅命中记录（spec：未命中不记，避免每轮空召回刷屏）；主动检索始终记录。
@@ -232,7 +246,7 @@ export function createFeatureKnowledgeService(options: {
       await repo.ensureReady();
       const feature = repo.getFeature(id);
       if (!feature) return null;
-      recordUsage("read", context);
+      recordUsage("read", context, { featureId: feature.id, featureName: feature.name });
       return {
         feature,
         versions: repo.getVersionHistory(id),
@@ -253,10 +267,19 @@ export function createFeatureKnowledgeService(options: {
     },
     async propose(input: ProposeInput): Promise<FeatureProposal> {
       const proposal = await repo.propose(input);
-      recordUsage("propose", {
-        sessionId: input.source?.sessionId,
-        workspaceKey: input.source?.workspaceKey,
-      });
+      // feature 维度：合并到已有功能点取当前 name；新建提案无 id，name 取提案目标名。
+      const target = proposal.featureId ? repo.getFeature(proposal.featureId) : null;
+      recordUsage(
+        "propose",
+        {
+          sessionId: input.source?.sessionId,
+          workspaceKey: input.source?.workspaceKey,
+        },
+        {
+          featureId: proposal.featureId,
+          featureName: target?.name ?? (proposal.proposedName || null),
+        },
+      );
       bump("proposed", proposal.featureId ?? undefined, proposal.id);
       return proposal;
     },

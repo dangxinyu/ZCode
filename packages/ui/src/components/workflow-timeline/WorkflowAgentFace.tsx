@@ -123,3 +123,48 @@ export function WorkflowAgentFace({
     </svg>
   );
 }
+
+/** 子智能体结果徽标（官方同款，画在头像左下角）：completed 绿勾 / failed 红叹号 / stopped 灰块。 */
+export type AgentResult = "completed" | "stopped" | "failed";
+
+export function AgentResultBadge({ result }: { result: AgentResult }) {
+  const fill =
+    result === "completed"
+      ? "var(--color-success)"
+      : result === "failed"
+        ? "var(--color-destructive)"
+        : "var(--color-foreground-subtle)";
+  const foreground =
+    result === "completed"
+      ? "var(--color-success-foreground)"
+      : result === "failed"
+        ? "var(--color-destructive-foreground)"
+        : "var(--color-background)";
+  return (
+    <g
+      data-agent-result-badge={result}
+      data-subagent-completion-badge={result === "completed" ? "" : undefined}
+    >
+      {/* 次要前景 token 含透明度；先垫背景，避免灰底透出头像颜色。 */}
+      <circle cx={3} cy={17} r={5.5} fill="var(--color-background)" />
+      <circle cx={3} cy={17} r={5.5} fill={fill} stroke="var(--color-background)" strokeWidth={1.5} />
+      {result === "completed" ? (
+        <path
+          d="m0.5 17 1.7 1.7 3.3-3.4"
+          fill="none"
+          stroke={foreground}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : result === "stopped" ? (
+        <rect x={1} y={15} width={4} height={4} rx={0.5} fill={foreground} />
+      ) : (
+        <g fill={foreground}>
+          <rect x={2.25} y={13.7} width={1.5} height={4} rx={0.75} />
+          <circle cx={3} cy={19.4} r={0.8} />
+        </g>
+      )}
+    </g>
+  );
+}

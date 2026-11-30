@@ -224,3 +224,39 @@ test("usage：migration 0005 建表，recordUsage append-only，listUsage 按会
     repo.close();
   }
 });
+
+test("usage feature 维度（migration 0006）：read/propose 带 featureId/featureName，search 与旧行为 null", async () => {
+  const repo = new FeatureKnowledgeRepo(":memory:");
+  try {
+    // 不带 feature 的记录（search / 旧形态）：两列 NULL，读侧返回 null 而非缺字段。
+    await repo.recordUsage({ sessionId: "s-1", tool: "search" });
+    // read/propose 带目标功能点。
+    await repo.recordUsage({
+      sessionId: "s-1",
+      tool: "read",
+      featureId: "f-1",
+      featureName: "经营流水",
+    });
+    await repo.recordUsage({
+      sessionId: "s-1",
+      tool: "propose",
+      featureId: null,
+      featureName: "新建功能点",
+    });
+
+    const rows = repo.listUsage(["s-1"]);
+    assert.equal(rows.length, 3);
+    const search = rows.find((row) => row.tool === "search")!;
+    assert.equal(search.featureId, null);
+    assert.equal(search.featureName, null);
+    const read = rows.find((row) => row.tool === "read")!;
+    assert.equal(read.featureId, "f-1");
+    assert.equal(read.featureName, "经营流水");
+    // 新建提案：featureId 为空、featureName 取提案目标名。
+    const propose = rows.find((row) => row.tool === "propose")!;
+    assert.equal(propose.featureId, null);
+    assert.equal(propose.featureName, "新建功能点");
+  } finally {
+    repo.close();
+  }
+});
