@@ -25,8 +25,6 @@ import type {
   ZCodeMcpListResult,
   ZCodePluginsListResult,
   ZCodePluginsOverviewResult,
-  ZCodePluginsMarketplaceMutationResult,
-  ZCodePluginsInstallResult,
   ZCodePluginsReferenceCatalogResult,
   ZCodeSkillsReferenceCatalogResult,
   ZCodeWorkflowsDeleteResult,
@@ -41,7 +39,6 @@ import type {
   ZCodePluginsDescribeResult,
   ZCodePluginsValidateResult,
   ZCodePluginsSetEnabledResult,
-  ZCodePluginsCancelOperationResult,
   ZCodePluginOperationProgressNotification,
   ZCodeProviderTestModelConnectivityParams,
   ZCodeProviderTestModelConnectivityResult,
@@ -108,27 +105,21 @@ import { createServiceDescriptor } from "../descriptors.js";
 export * from "./zcodeAgentPluginParams.js";
 export * from "./zcodeAgentWorkflowParams.js";
 import type {
-  ZCodeAgentAddPluginMarketplaceParams,
   ZCodeAgentAutomationIdParams,
-  ZCodeAgentCancelPluginOperationParams,
   ZCodeAgentConfigurePluginParams,
   ZCodeAgentResetPluginConfigParams,
   ZCodeAgentCreateAutomationParams,
   ZCodeAgentDeleteAutomationRunParams,
   ZCodeAgentDescribePluginParams,
-  ZCodeAgentInstallPluginParams,
   ZCodeAgentListMcpServerStatusesParams,
   ZCodeAgentPluginViewParams,
   ZCodeAgentPluginReferenceCatalogParams,
   ZCodeAgentSkillReferenceCatalogParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
-  ZCodeAgentRemovePluginMarketplaceParams,
   ZCodeAgentRestoreBuiltinPluginParams,
   ZCodeAgentSetPluginEnabledParams,
   ZCodeAgentSetAutomationEnabledParams,
   ZCodeAgentUninstallPluginParams,
-  ZCodeAgentUpdatePluginMarketplaceParams,
-  ZCodeAgentUpdatePluginParams,
   ZCodeAgentUpdateAutomationParams,
   ZCodeAgentValidatePluginParams,
   ZCodeAgentWorkspaceTarget,
@@ -674,21 +665,7 @@ export interface IZCodeAgentService {
   collectLocalRuntimeChildProcesses(
     signal?: AbortSignal,
   ): Promise<ZCodeAgentLocalRuntimeChildProcesses[]>;
-  addPluginMarketplace(
-    params: ZCodeAgentAddPluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  removePluginMarketplace(
-    params: ZCodeAgentRemovePluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  updatePluginMarketplace(
-    params: ZCodeAgentUpdatePluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  installPlugin(params: ZCodeAgentInstallPluginParams): Promise<ZCodePluginsInstallResult>;
-  cancelPluginOperation(
-    params: ZCodeAgentCancelPluginOperationParams,
-  ): Promise<ZCodePluginsCancelOperationResult>;
   uninstallPlugin(params: ZCodeAgentUninstallPluginParams): Promise<ZCodePluginsUninstallResult>;
-  updatePlugin(params: ZCodeAgentUpdatePluginParams): Promise<ZCodePluginsInstallResult>;
   restoreBuiltinPlugin(
     params: ZCodeAgentRestoreBuiltinPluginParams,
   ): Promise<ZCodePluginsRestoreBuiltinResult>;

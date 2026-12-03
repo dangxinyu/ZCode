@@ -6,8 +6,7 @@ import { Button } from "@/components/ui/button.js";
 import { Switch } from "@/components/ui/switch.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { PluginInstallEmptyState } from "@/settings/PluginInstallEmptyState.js";
-import { PluginStoreAvatar } from "@/settings/PluginStoreAvatar.js";
-import type { StorePluginItem } from "@/settings/pluginStoreListing.js";
+import { PluginAvatar } from "@/settings/PluginAvatar.js";
 import { settingsResourceRowInteraction } from "@/settings/settingsResourceRowInteraction.js";
 import { requiresWorkspaceHookTrust } from "@/settings/WorkspaceHookTrustNotice.js";
 
@@ -19,7 +18,7 @@ export interface PluginHookRow {
   pluginId: string;
   pluginName: string;
   pluginScope?: PluginScope;
-  pluginIconItem?: Pick<StorePluginItem, "name" | "listing">;
+  pluginIconItem?: { id?: string; name: string; icon?: string };
 }
 
 type HookSection =
@@ -188,7 +187,7 @@ function HookItemFrame({
   actions?: ReactNode;
   children: ReactNode;
   onEdit?: () => void;
-  pluginIconItem?: Pick<StorePluginItem, "name" | "listing">;
+  pluginIconItem?: { id?: string; name: string; icon?: string };
   testId?: string;
 }) {
   return (
@@ -198,7 +197,7 @@ function HookItemFrame({
       {...settingsResourceRowInteraction(onEdit)}
     >
       {pluginIconItem ? (
-        <PluginStoreAvatar
+        <PluginAvatar
           item={pluginIconItem}
           className="size-9 bg-background"
           iconClassName="size-4"

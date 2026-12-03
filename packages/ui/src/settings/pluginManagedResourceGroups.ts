@@ -8,7 +8,6 @@ import type {
   ZCodeMcpServerStatusSnapshot,
   ZCodePluginInfo,
   ZCodePluginComponentKind,
-  ZCodePluginsDescribeResult,
 } from "@zcode/shared";
 import { isPluginCommand, isUserCommand, ZCODE_COMMAND_AGENT_SOURCE } from "@zcode/shared";
 import type { PluginComponentDisplayGroup } from "@/settings/PluginComponentGroups.js";
@@ -24,32 +23,10 @@ const COMPONENT_KIND_ORDER: ZCodePluginComponentKind[] = [
   "command",
   "skill",
   "hook",
+  "ui",
   "mcp",
+  "tool",
 ];
-
-/**
- * 把 plugins/describe 的按需结果映射为共享展示分组（名称+描述），并按固定顺序排序、
- * 省略空分组。数量取 items.length（describe 已是权威枚举）。
- */
-export function describeResultToDisplayGroups(
-  result: ZCodePluginsDescribeResult,
-): PluginComponentDisplayGroup[] {
-  const byKind = new Map<ZCodePluginComponentKind, PluginComponentDisplayGroup>();
-  for (const group of result.components) {
-    if (group.items.length === 0) continue;
-    byKind.set(group.kind, {
-      kind: group.kind,
-      count: group.items.length,
-      items: group.items.map((item) => ({
-        name: item.name,
-        ...(item.description ? { description: item.description } : {}),
-      })),
-    });
-  }
-  return COMPONENT_KIND_ORDER.map((kind) => byKind.get(kind)).filter(
-    (group): group is PluginComponentDisplayGroup => group !== undefined,
-  );
-}
 
 /**
  * 把 plugins/list 下发的权威 components（名称+描述）映射为共享展示分组，逻辑与

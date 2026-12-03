@@ -30,16 +30,8 @@ export function mergeConfigs(...configs: PrioritizedConfig[]): RuntimeConfigPatc
   const result: RuntimeConfigPatch = {};
 
   for (const { config: inputConfig, scope } of sorted) {
-    const config =
-      scope === ConfigScope.Project && inputConfig.plugins
-        ? (() => {
-            // Marketplace 是 Host User inventory 的目录配置，不属于 Workspace 项目配置。
-            // 保留 schema 兼容旧文件，但不能让项目层字段进入 merged RuntimeConfig/catalog。
-            const projectPlugins = { ...inputConfig.plugins };
-            delete projectPlugins.extraKnownMarketplaces;
-            return { ...inputConfig, plugins: projectPlugins };
-          })()
-        : inputConfig;
+    // 市场订阅已下线：extraKnownMarketplaces 在 schema 层已被 strip，这里不再做任何合并。
+    const config = inputConfig;
     const previousHooks = result.hooks;
     const previousPlugins = result.plugins;
     Object.assign(result, config);
@@ -94,14 +86,6 @@ export function mergeConfigs(...configs: PrioritizedConfig[]): RuntimeConfigPatc
               enabledPlugins: {
                 ...previousPlugins?.enabledPlugins,
                 ...config.plugins.enabledPlugins,
-              },
-            }
-          : {}),
-        ...(config.plugins.extraKnownMarketplaces
-          ? {
-              extraKnownMarketplaces: {
-                ...previousPlugins?.extraKnownMarketplaces,
-                ...config.plugins.extraKnownMarketplaces,
               },
             }
           : {}),

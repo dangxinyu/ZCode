@@ -1,15 +1,10 @@
 import {
   zcodePluginsConfigureParamsSchema,
   zcodePluginsResetConfigParamsSchema,
-  zcodePluginsInstallParamsSchema,
-  zcodePluginsMarketplaceAddParamsSchema,
-  zcodePluginsMarketplaceRemoveParamsSchema,
-  zcodePluginsMarketplaceUpdateParamsSchema,
   zcodePluginsOverviewParamsSchema,
   zcodePluginsListParamsSchema,
   zcodePluginsSetEnabledParamsSchema,
   zcodePluginsUninstallParamsSchema,
-  zcodePluginsUpdateParamsSchema,
   zcodePluginsValidateParamsSchema,
   zcodePluginsDescribeParamsSchema,
   zcodePluginsRestoreBuiltinParamsSchema,
@@ -18,12 +13,9 @@ import {
   type ZCodePluginComponentGroup,
   type ZCodePluginDiagnostic,
   type ZCodePluginInfo,
-  type ZCodePluginMarketplaceSummary,
   type ZCodePluginsConfigureResult,
   type ZCodePluginsDescribeResult,
-  type ZCodePluginsInstallResult,
   type ZCodePluginsListResult,
-  type ZCodePluginsMarketplaceMutationResult,
   type ZCodePluginsOverviewResult,
   type ZCodePluginsRestoreBuiltinResult,
   type ZCodePluginsSetEnabledResult,
@@ -32,18 +24,14 @@ import {
 } from "@zcode/shared";
 import type { PluginDiagnostic, PluginMetadata } from "@zcode/contracts";
 import {
-  addZCodePluginMarketplace,
   configureZCodePlugin,
   describeZCodePlugin,
   getZCodePluginsOverview,
-  installZCodeMarketplacePlugin,
-  removeZCodePluginMarketplace,
   resolveZCodePlugins,
   resetZCodePluginConfig,
   restoreBuiltinPlugin as restoreBuiltinPluginCore,
   setZCodePluginEnabled,
   uninstallZCodeMarketplacePlugin,
-  updateZCodePluginMarketplace,
   validateZCodePlugin,
 } from "../plugins.js";
 import { listInstalledPluginRecords } from "@zcode/adapters/plugins";
@@ -266,93 +254,10 @@ export async function getPluginsOverview(
     workingDirectory: params.workspace.workspacePath,
   });
   return {
-    marketplaces: overview.marketplaces.map(toMarketplaceSummary),
-    availablePlugins: overview.availablePlugins.map(toAvailablePluginSummary),
     installedPlugins: overview.installedPlugins.map(toInstalledPluginSummary),
-    restorableBuiltins: overview.restorableBuiltins.map(toAvailablePluginSummary),
+    restorableBuiltins: overview.restorableBuiltins.map(toRestorableBuiltinSummary),
     diagnostics: overview.diagnostics.map(toPluginDiagnostic),
     capability: { supported: true },
-  };
-}
-
-export async function addPluginMarketplace(
-  context: ZCodeProtocolAgentServerContext,
-  rawParams: unknown,
-  abortSignal?: AbortSignal,
-): Promise<ZCodePluginsMarketplaceMutationResult> {
-  const params = parseParams(zcodePluginsMarketplaceAddParamsSchema, rawParams);
-  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
-  const marketplace = await withPluginStorageLock(pluginStorageRoot, async () =>
-    addZCodePluginMarketplace({
-      abortSignal,
-      dryRun: params.dryRun,
-      logger: context.logger,
-      source: params.source,
-      workingDirectory: params.workspace.workspacePath,
-    }),
-  );
-  return { marketplace: toMarketplaceSummary(marketplace), diagnostics: [] };
-}
-
-export async function removePluginMarketplace(
-  context: ZCodeProtocolAgentServerContext,
-  rawParams: unknown,
-): Promise<ZCodePluginsMarketplaceMutationResult> {
-  const params = parseParams(zcodePluginsMarketplaceRemoveParamsSchema, rawParams);
-  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
-  await withPluginStorageLock(pluginStorageRoot, async () =>
-    removeZCodePluginMarketplace({
-      logger: context.logger,
-      marketplace: params.marketplace,
-      workingDirectory: params.workspace.workspacePath,
-    }),
-  );
-  return { diagnostics: [] };
-}
-
-export async function updatePluginMarketplace(
-  context: ZCodeProtocolAgentServerContext,
-  rawParams: unknown,
-  abortSignal?: AbortSignal,
-): Promise<ZCodePluginsMarketplaceMutationResult> {
-  const params = parseParams(zcodePluginsMarketplaceUpdateParamsSchema, rawParams);
-  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
-  const result = await withPluginStorageLock(pluginStorageRoot, async () =>
-    updateZCodePluginMarketplace({
-      abortSignal,
-      logger: context.logger,
-      marketplace: params.marketplace,
-      workingDirectory: params.workspace.workspacePath,
-    }),
-  );
-  return {
-    marketplaces: result.marketplaces.map(toMarketplaceSummary),
-    diagnostics: result.diagnostics.map(toPluginDiagnostic),
-  };
-}
-
-export async function installPlugin(
-  context: ZCodeProtocolAgentServerContext,
-  rawParams: unknown,
-  abortSignal?: AbortSignal,
-): Promise<ZCodePluginsInstallResult> {
-  const params = parseParams(zcodePluginsInstallParamsSchema, rawParams);
-  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
-  const result = await withPluginStorageLock(pluginStorageRoot, async () =>
-    installZCodeMarketplacePlugin({
-      abortSignal,
-      dryRun: params.dryRun,
-      logger: context.logger,
-      marketplace: params.marketplace,
-      pluginName: params.pluginName,
-      scope: params.scope,
-      workingDirectory: params.workspace.workspacePath,
-    }),
-  );
-  return {
-    dependencyClosure: result.dependencyClosure,
-    installedPlugins: result.installedPlugins.map(toInstalledPluginSummary),
-    diagnostics: result.diagnostics.map(toPluginDiagnostic),
   };
 }
 
@@ -375,45 +280,6 @@ export async function uninstallPlugin(
   };
 }
 
-export async function updatePlugin(
-  context: ZCodeProtocolAgentServerContext,
-  rawParams: unknown,
-): Promise<ZCodePluginsInstallResult> {
-  const params = parseParams(zcodePluginsUpdateParamsSchema, rawParams);
-  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
-  const installed = listInstalledPluginRecords(pluginStorageRoot).filter((record) => {
-    if (params.pluginId) return record.id === params.pluginId;
-    if (params.marketplace) return record.marketplace === params.marketplace;
-    return true;
-  });
-  // 与 uninstall 一样把整个重装循环串行化到同一 storageRoot 的 in-process 锁里，
-  // 避免并发 update/install 交错读改写 installed_plugins.json / cache。
-  return withPluginStorageLock(pluginStorageRoot, async () => {
-    const installedPlugins: ZCodeInstalledPluginSummary[] = [];
-    const dependencyClosure: string[] = [];
-    // 聚合每条记录重装产生的诊断：installZCodeMarketplacePlugin 失败时不抛错，而是返回
-    // CLI 形态的 PluginDiagnostic（见其错误分支的 toMarketplaceInstallDiagnostic），
-    // 这里逐条经协议侧 toPluginDiagnostic 投影成 ZCodePluginDiagnostic 回传，
-    // 让失败的重装显式暴露，而不是静默"成功"。
-    const diagnostics: ZCodePluginDiagnostic[] = [];
-    for (const record of installed) {
-      const result = await installZCodeMarketplacePlugin({
-        logger: context.logger,
-        marketplace: record.marketplace,
-        pluginName: record.name,
-        scope: record.scope,
-        workingDirectory: params.workspace.workspacePath,
-      });
-      installedPlugins.push(...result.installedPlugins.map(toInstalledPluginSummary));
-      dependencyClosure.push(...result.dependencyClosure);
-      diagnostics.push(...result.diagnostics.map(toPluginDiagnostic));
-    }
-    return { dependencyClosure, installedPlugins, diagnostics };
-  });
-}
-
-// 恢复一个被抑制（"卸载"）的内置插件：清除 suppressedBuiltins 标记并立即重新 seed。
-// bootstrap 侧的同名函数被别名为 restoreBuiltinPluginCore，避免与本协议处理器重名。
 export async function restoreBuiltinPlugin(
   context: ZCodeProtocolAgentServerContext,
   rawParams: unknown,
@@ -469,16 +335,16 @@ export async function validatePlugin(
       logger: context.logger,
       marketplace: params.marketplace,
       pluginName: params.pluginName,
-      source: params.source,
       workingDirectory: params.workspace.workspacePath,
     }),
   );
+  // 区块 1 只有声明语义：tools / ui 在运行时接入前按「仅诊断展示」归类。
   return {
     ok: diagnostics.every((diagnostic) => diagnostic.severity !== "error"),
     diagnostics: diagnostics.map(toPluginDiagnostic),
     compatibility: {
       runnable: ["skills", "commands", "hooks", "mcpServers", "userConfig"],
-      diagnosticOnly: ["agents", "lspServers", "outputStyles", "channels", "settings"],
+      diagnosticOnly: ["agents", "lspServers", "outputStyles", "channels", "settings", "tools", "ui"],
       unsupported: ["mcpb", "dxt", "npm", "hostPattern", "pathPattern"],
     },
   };
@@ -513,52 +379,6 @@ export async function describePlugin(
   };
 }
 
-function toMarketplaceSummary(input: {
-  id: string;
-  name: string;
-  source: Record<string, unknown>;
-  description?: string;
-  lastUpdated?: string;
-  pluginCount: number;
-  isOfficial?: boolean;
-  featured?: string[];
-  refreshFailure?: ZCodePluginMarketplaceSummary["refreshFailure"];
-}): ZCodePluginMarketplaceSummary {
-  return {
-    id: input.id,
-    name: input.name,
-    source: input.source,
-    ...(input.description ? { description: input.description } : {}),
-    ...(input.lastUpdated ? { lastUpdated: input.lastUpdated } : {}),
-    pluginCount: input.pluginCount,
-    ...(input.isOfficial !== undefined ? { isOfficial: input.isOfficial } : {}),
-    ...(input.featured ? { featured: input.featured } : {}),
-    ...(input.refreshFailure ? { refreshFailure: input.refreshFailure } : {}),
-  };
-}
-
-function toAvailablePluginSummary(input: {
-  id: string;
-  name: string;
-  marketplace: string;
-  description?: string;
-  version?: string;
-  installed: boolean;
-  componentTypes?: string[];
-  listing?: ZCodeAvailablePluginSummary["listing"];
-}): ZCodeAvailablePluginSummary {
-  return {
-    id: input.id,
-    name: input.name,
-    marketplace: input.marketplace,
-    ...(input.description ? { description: input.description } : {}),
-    ...(input.version ? { version: input.version } : {}),
-    installed: input.installed,
-    ...(input.componentTypes ? { componentTypes: input.componentTypes } : {}),
-    ...(input.listing ? { listing: input.listing } : {}),
-  };
-}
-
 function toInstalledPluginSummary(input: {
   id: string;
   name: string;
@@ -571,8 +391,6 @@ function toInstalledPluginSummary(input: {
   installedAt?: string;
   componentTypes?: string[];
   hookDetails?: ZCodeInstalledPluginSummary["hookDetails"];
-  updateStatus?: "none" | "update-available" | "version-changed";
-  latestVersion?: string;
   listing?: ZCodeInstalledPluginSummary["listing"];
 }): ZCodeInstalledPluginSummary {
   return {
@@ -587,8 +405,24 @@ function toInstalledPluginSummary(input: {
     ...(input.installedAt ? { installedAt: input.installedAt } : {}),
     ...(input.componentTypes ? { componentTypes: input.componentTypes } : {}),
     ...(input.hookDetails ? { hookDetails: input.hookDetails } : {}),
-    ...(input.updateStatus ? { updateStatus: input.updateStatus } : {}),
-    ...(input.latestVersion ? { latestVersion: input.latestVersion } : {}),
+    ...(input.listing ? { listing: input.listing } : {}),
+  };
+}
+
+/** 可恢复内置只需要 id / name / marketplace / 版本 / listing，其余字段按固定值投影。 */
+function toRestorableBuiltinSummary(input: {
+  id: string;
+  name: string;
+  marketplace: string;
+  version?: string;
+  listing?: ZCodeAvailablePluginSummary["listing"];
+}): ZCodeAvailablePluginSummary {
+  return {
+    id: input.id,
+    name: input.name,
+    marketplace: input.marketplace,
+    ...(input.version ? { version: input.version } : {}),
+    installed: false,
     ...(input.listing ? { listing: input.listing } : {}),
   };
 }

@@ -4,8 +4,7 @@ import { isPluginCommand, isUserCommand } from "@zcode/shared";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { Switch } from "@/components/ui/switch.js";
 import { settingsResourceRowInteraction } from "@/settings/settingsResourceRowInteraction.js";
-import { PluginStoreAvatar } from "@/settings/PluginStoreAvatar.js";
-import type { StorePluginItem } from "@/settings/pluginStoreListing.js";
+import { PluginAvatar } from "@/settings/PluginAvatar.js";
 
 export function isEditableUserCommand(command: ZCodeCommand): command is UserCommand {
   return isUserCommand(command) && command.location.source === "zcode";
@@ -16,7 +15,7 @@ interface CommandCardProps {
   onEdit?: (command: ZCodeCommand) => void;
   onToggle?: (command: ZCodeCommand, enabled: boolean) => void;
   isOperating?: boolean;
-  pluginIconItem?: Pick<StorePluginItem, "name" | "listing">;
+  pluginIconItem?: { id?: string; name: string; icon?: string };
 }
 
 export function CommandCard({
@@ -36,7 +35,7 @@ export function CommandCard({
       {...settingsResourceRowInteraction(editable ? () => onEdit?.(command) : undefined)}
     >
       {isPluginCommand(command) && pluginIconItem ? (
-        <PluginStoreAvatar
+        <PluginAvatar
           item={pluginIconItem}
           className="size-9 bg-background"
           fallbackIcon={<Terminal className="size-4" />}

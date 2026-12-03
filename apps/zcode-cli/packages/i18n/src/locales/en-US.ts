@@ -20,7 +20,7 @@ Commands:
   doctor     Inspect runtime and packaging assumptions
   login [zai|bigmodel]  Sign in through browser authorization
   logout     Remove the shared Z.AI login credentials
-  plugins    Manage plugins and marketplaces (\`plugins list|install|uninstall|enable|disable|update|validate|marketplace ...\`; alias: plugin)
+  plugins    Manage official and extension plugins (\`plugins list|uninstall|enable|disable|validate ...\`; alias: plugin)
   skills     List local skills (\`skills list\`)
   tui        Open the terminal UI
   version    Print the CLI version

@@ -2541,9 +2541,18 @@ export const zcodePluginUserConfigOptionSchema = z
   .strict();
 export type ZCodePluginUserConfigOption = z.infer<typeof zcodePluginUserConfigOptionSchema>;
 
-// 组件类型与详情弹窗/市场详情共用的分组顺序保持一致：agent / command / skill / hook / mcp。
+// 组件类型与详情弹窗共用的分组顺序保持一致：agent / command / skill / hook / ui / mcp / tool。
+// `ui` / `tool` 来自清单的扩展声明段（manifest.ui / manifest.tools），区块 1 只声明、不接运行时。
 // 注意：这三个 schema 必须定义在 zcodePluginInfoSchema 之前，因为后者（.strict()）的 components 字段引用了它们。
-export const zcodePluginComponentKindSchema = z.enum(["agent", "command", "skill", "hook", "mcp"]);
+export const zcodePluginComponentKindSchema = z.enum([
+  "agent",
+  "command",
+  "skill",
+  "hook",
+  "ui",
+  "mcp",
+  "tool",
+]);
 export type ZCodePluginComponentKind = z.infer<typeof zcodePluginComponentKindSchema>;
 
 export const zcodePluginComponentItemSchema = z
@@ -3083,29 +3092,6 @@ export type ZCodePluginsResolveSuggestedReferenceResult = z.infer<
   typeof zcodePluginsResolveSuggestedReferenceResultSchema
 >;
 
-export const zcodePluginMarketplaceSummarySchema = z
-  .object({
-    id: nonEmptyString,
-    name: nonEmptyString,
-    source: jsonObjectSchema,
-    description: z.string().optional(),
-    lastUpdated: z.string().optional(),
-    pluginCount: z.number().int().nonnegative(),
-    isOfficial: z.boolean().optional(),
-    // 目录顶层 featured 策展名单（商店「公开」分段 Featured 区）。
-    featured: z.array(z.string()).optional(),
-    refreshFailure: z
-      .object({
-        code: z.string(),
-        failedAt: z.string(),
-        message: z.string(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-export type ZCodePluginMarketplaceSummary = z.infer<typeof zcodePluginMarketplaceSummarySchema>;
-
 export const zcodeAvailablePluginSummarySchema = z
   .object({
     id: nonEmptyString,
@@ -3133,8 +3119,6 @@ export const zcodeInstalledPluginSummarySchema = z
     installedAt: z.string().optional(),
     componentTypes: z.array(z.string()).optional(),
     hookDetails: z.array(zcodePluginHookDetailSchema).optional(),
-    updateStatus: z.enum(["none", "update-available", "version-changed"]).optional(),
-    latestVersion: z.string().optional(),
     listing: zcodePluginStoreListingSchema.optional(),
   })
   .strict();
@@ -3148,8 +3132,7 @@ export const zcodePluginsOverviewParamsSchema = z
   .strict();
 export const zcodePluginsOverviewResultSchema = z
   .object({
-    marketplaces: z.array(zcodePluginMarketplaceSummarySchema),
-    availablePlugins: z.array(zcodeAvailablePluginSummarySchema),
+    // 市场订阅已下线：不再下发市场列表与可安装目录，只剩已安装、可恢复内置与诊断。
     installedPlugins: z.array(zcodeInstalledPluginSummarySchema),
     restorableBuiltins: z.array(zcodeAvailablePluginSummarySchema),
     diagnostics: z.array(zcodePluginDiagnosticSchema),
@@ -3163,66 +3146,6 @@ export const zcodePluginsOverviewResultSchema = z
   .strict();
 export type ZCodePluginsOverviewResult = z.infer<typeof zcodePluginsOverviewResultSchema>;
 
-export const zcodePluginsMarketplaceAddParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    source: nonEmptyString,
-    dryRun: z.boolean().optional(),
-    operationId: nonEmptyString.optional(),
-  })
-  .strict();
-export const zcodePluginsMarketplaceRemoveParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    marketplace: nonEmptyString,
-  })
-  .strict();
-export const zcodePluginsMarketplaceUpdateParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    marketplace: nonEmptyString.optional(),
-    operationId: nonEmptyString.optional(),
-  })
-  .strict();
-export const zcodePluginsMarketplaceMutationResultSchema = z
-  .object({
-    marketplace: zcodePluginMarketplaceSummarySchema.optional(),
-    marketplaces: z.array(zcodePluginMarketplaceSummarySchema).optional(),
-    diagnostics: z.array(zcodePluginDiagnosticSchema).optional(),
-  })
-  .strict();
-export type ZCodePluginsMarketplaceMutationResult = z.infer<
-  typeof zcodePluginsMarketplaceMutationResultSchema
->;
-
-export const zcodePluginsInstallParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    pluginName: nonEmptyString,
-    marketplace: nonEmptyString,
-    scope: zcodePluginScopeSchema.optional(),
-    dryRun: z.boolean().optional(),
-    operationId: nonEmptyString.optional(),
-  })
-  .strict();
-export const zcodePluginsCancelOperationParamsSchema = z
-  .object({
-    operationId: nonEmptyString,
-  })
-  .strict();
-export type ZCodePluginsCancelOperationParams = z.infer<
-  typeof zcodePluginsCancelOperationParamsSchema
->;
-
-export const zcodePluginsCancelOperationResultSchema = z
-  .object({
-    operationId: nonEmptyString,
-    cancelled: z.boolean(),
-  })
-  .strict();
-export type ZCodePluginsCancelOperationResult = z.infer<
-  typeof zcodePluginsCancelOperationResultSchema
->;
 export const zcodePluginsUninstallParamsSchema = z
   .object({
     workspace: zcodeWorkspaceRefSchema,
@@ -3232,15 +3155,6 @@ export const zcodePluginsUninstallParamsSchema = z
     removeCache: z.boolean().optional(),
   })
   .strict();
-export const zcodePluginsInstallResultSchema = z
-  .object({
-    installedPlugins: z.array(zcodeInstalledPluginSummarySchema),
-    dependencyClosure: z.array(z.string()),
-    diagnostics: z.array(zcodePluginDiagnosticSchema),
-  })
-  .strict();
-export type ZCodePluginsInstallResult = z.infer<typeof zcodePluginsInstallResultSchema>;
-
 export const zcodePluginsUninstallResultSchema = z
   .object({
     removedPlugin: zcodeInstalledPluginSummarySchema.optional(),
@@ -3249,13 +3163,6 @@ export const zcodePluginsUninstallResultSchema = z
   .strict();
 export type ZCodePluginsUninstallResult = z.infer<typeof zcodePluginsUninstallResultSchema>;
 
-export const zcodePluginsUpdateParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    pluginId: nonEmptyString.optional(),
-    marketplace: nonEmptyString.optional(),
-  })
-  .strict();
 export const zcodePluginsRestoreBuiltinParamsSchema = z
   .object({
     workspace: zcodeWorkspaceRefSchema,
@@ -3304,7 +3211,6 @@ export const zcodePluginsValidateParamsSchema = z
     workspace: zcodeWorkspaceRefSchema,
     pluginName: nonEmptyString.optional(),
     marketplace: nonEmptyString.optional(),
-    source: nonEmptyString.optional(),
   })
   .strict();
 export const zcodePluginsValidateResultSchema = z
@@ -4160,13 +4066,7 @@ export const zcodeProtocolMethods = {
   pluginsResolveSuggestedReference: "plugins/resolveSuggestedReference",
   pluginsSetEnabled: "plugins/setEnabled",
   pluginsOverview: "plugins/overview",
-  pluginsMarketplaceAdd: "plugins/marketplace/add",
-  pluginsMarketplaceRemove: "plugins/marketplace/remove",
-  pluginsMarketplaceUpdate: "plugins/marketplace/update",
-  pluginsInstall: "plugins/install",
-  pluginsCancelOperation: "plugins/cancelOperation",
   pluginsUninstall: "plugins/uninstall",
-  pluginsUpdate: "plugins/update",
   pluginsRestoreBuiltin: "plugins/restoreBuiltin",
   pluginsConfigure: "plugins/configure",
   pluginsResetConfig: "plugins/resetConfig",

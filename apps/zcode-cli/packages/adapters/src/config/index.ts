@@ -142,13 +142,7 @@ class ConfigStore {
       if (config.plugins.enabledPlugins !== undefined) {
         this.set(ConfigKey.PluginsEnabledPlugins, config.plugins.enabledPlugins, scope);
       }
-      if (config.plugins.extraKnownMarketplaces !== undefined) {
-        this.set(
-          ConfigKey.PluginsExtraKnownMarketplaces,
-          config.plugins.extraKnownMarketplaces,
-          scope,
-        );
-      }
+      // extraKnownMarketplaces 已下线：残留值在 schema 层被 strip，这里不再写入。
       if (config.plugins.options !== undefined) {
         this.set(ConfigKey.PluginsOptions, config.plugins.options, scope);
       }
@@ -299,9 +293,8 @@ export class ConfigPortImpl implements ConfigPort {
         enabled: this.store.get(ConfigKey.PluginsEnabled) ?? DefaultConfig.plugins.enabled,
         enabledPlugins:
           this.store.get(ConfigKey.PluginsEnabledPlugins) ?? DefaultConfig.plugins.enabledPlugins,
-        extraKnownMarketplaces:
-          this.store.get(ConfigKey.PluginsExtraKnownMarketplaces) ??
-          DefaultConfig.plugins.extraKnownMarketplaces,
+        // 恒为空：市场订阅已下线，运行时不得再读到任何个人市场声明。
+        extraKnownMarketplaces: DefaultConfig.plugins.extraKnownMarketplaces,
         options: this.store.get(ConfigKey.PluginsOptions) ?? DefaultConfig.plugins.options,
         suppressedBuiltins:
           this.store.get(ConfigKey.PluginsSuppressedBuiltins) ??

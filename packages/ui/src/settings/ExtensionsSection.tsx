@@ -1,0 +1,249 @@
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2, MoreHorizontal, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button.js";
+import { toast } from "@/components/ui/toast.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.js";
+import { Switch } from "@/components/ui/switch.js";
+import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { SettingsResourceHeaderActions } from "@/settings/SettingsResourceHeaderActions.js";
+import { PluginComponentGroups } from "@/settings/PluginComponentGroups.js";
+import { PluginWarningList } from "@/settings/InstalledPluginManagement.js";
+import { buildInstalledPluginDisplayGroups } from "@/settings/pluginManagedResourceGroups.js";
+import { PluginUninstallConfirmDialog } from "@/settings/PluginUninstallConfirmDialog.js";
+import { usePluginUninstall } from "@/settings/usePluginUninstall.js";
+import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
+
+/**
+ * 「扩展插件」设置分区（spec plugin-manifest-extensions.md P21 / P22）。
+ * 列出经 `<pluginStorageRoot>/extensions/<dir>/` 发现的插件（缺省停用），支持启停与
+ * 卸载（删除目录）。区块 1 只有声明语义：面板（`ui` 声明）的设置页挂载在区块 3，
+ * 这里只展示声明的组件清单。
+ */
+export function ExtensionsSection({
+  workspacePath,
+  workspaceIdentity,
+}: {
+  workspacePath?: string | null;
+  workspaceIdentity?: string;
+}) {
+  const { intl } = useZCodeIntl();
+  const targetServiceResolution = useWorkspaceServicesResolution(
+    workspacePath ?? undefined,
+    undefined,
+    workspaceIdentity,
+  );
+  const { pluginManagementService } = targetServiceResolution.services;
+  const plugins = usePluginManagementStore((state) => state.plugins);
+  const pluginDiagnostics = usePluginManagementStore((state) => state.diagnostics);
+  const loading = usePluginManagementStore((state) => state.loading);
+  const initializedFor = usePluginManagementStore((state) => state.workspacePath);
+  const initializedIdentity = usePluginManagementStore((state) => state.workspaceIdentity);
+  const currentConfigScope = usePluginManagementStore((state) => state.configScope);
+  const initialize = usePluginManagementStore((state) => state.initialize);
+  const setEnabled = usePluginManagementStore((state) => state.setEnabled);
+  const togglingPluginId = usePluginManagementStore((state) => state.togglingPluginId);
+  const operationId = usePluginManagementStore((state) => state.operationId);
+  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
+
+  const extensionPlugins = useMemo(
+    () => plugins.filter((plugin) => plugin.source === "extension"),
+    [plugins],
+  );
+  const selectedPlugin = extensionPlugins.find((plugin) => plugin.id === selectedPluginId) ?? null;
+  const targetKey = workspaceIdentity?.trim() || workspacePath || "";
+  const storeKey = initializedIdentity?.trim() || initializedFor || "";
+
+  const refresh = useCallback(async () => {
+    if (!workspacePath || !targetServiceResolution.rpcReady) return;
+    await initialize({
+      workspacePath,
+      workspaceIdentity,
+      configScope: "user",
+      pluginService: pluginManagementService,
+    });
+  }, [
+    initialize,
+    pluginManagementService,
+    targetServiceResolution.rpcReady,
+    workspaceIdentity,
+    workspacePath,
+  ]);
+
+  useEffect(() => {
+    if (!workspacePath || !targetServiceResolution.rpcReady) return;
+    // 与官方插件分区共用同一 store；按统一身份 key 与 user scope 对齐，避免跨工作区或
+    // 从 workspace scope 切回时拿到过期投影。
+    if (storeKey !== targetKey || currentConfigScope !== "user") {
+      void refresh();
+    }
+  }, [
+    currentConfigScope,
+    refresh,
+    storeKey,
+    targetKey,
+    targetServiceResolution.rpcReady,
+    workspacePath,
+  ]);
+
+  const handleSetEnabled = useCallback(
+    async (pluginId: string, enabled: boolean) => {
+      const succeeded = await setEnabled(pluginId, enabled, pluginManagementService, "user");
+      if (!succeeded) {
+        toast(
+          usePluginManagementStore.getState().error ??
+            intl.formatMessage({ id: "settings.extensions.toggle.failed" }, { plugin: pluginId }),
+          { variant: "warning" },
+        );
+        return;
+      }
+      toast(
+        intl.formatMessage(
+          {
+            id: enabled
+              ? "settings.extensions.toggle.enabled"
+              : "settings.extensions.toggle.disabled",
+          },
+          {
+            plugin: plugins.find((candidate) => candidate.id === pluginId)?.name ?? pluginId,
+          },
+        ),
+      );
+    },
+    [intl, pluginManagementService, plugins, setEnabled],
+  );
+
+  const uninstall = usePluginUninstall({
+    pluginService: pluginManagementService,
+    installedPlugins: [],
+    plugins: extensionPlugins,
+    operationId,
+    onAfterUninstall: refresh,
+  });
+
+  return (
+    <section className="space-y-4" aria-labelledby="extensions-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-ui-sm text-foreground-subtle">
+          {intl.formatMessage({ id: "settings.extensions.description" })}
+        </p>
+        <SettingsResourceHeaderActions onRefresh={() => void refresh()} />
+      </div>
+      {!workspacePath ? null : !targetServiceResolution.rpcReady ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-ui-base text-foreground-subtle">
+          {intl.formatMessage({ id: "common.connecting" })}
+        </p>
+      ) : loading && extensionPlugins.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-ui-base text-foreground-subtle">
+          {intl.formatMessage({ id: "common.loading" })}
+        </p>
+      ) : extensionPlugins.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-ui-base text-foreground-subtle">
+          {intl.formatMessage({ id: "settings.extensions.empty" })}
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-xl bg-surface">
+          {extensionPlugins.map((plugin, index) => (
+            <Fragment key={plugin.id}>
+              {index > 0 ? <div className="h-px bg-border/50" aria-hidden="true" /> : null}
+              <div
+                className="flex min-w-0 items-center gap-3 px-4 py-3"
+                data-testid="extensions-plugin-row"
+                data-plugin-id={plugin.id}
+              >
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
+                  onClick={() => setSelectedPluginId(plugin.id === selectedPluginId ? null : plugin.id)}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 truncate text-ui-base font-medium text-foreground">
+                        {plugin.name}
+                      </span>
+                      {plugin.version ? (
+                        <span className="rounded-md bg-background px-1.5 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+                          v{plugin.version}
+                        </span>
+                      ) : null}
+                    </div>
+                    {plugin.description ? (
+                      <div className="mt-0.5 line-clamp-1 text-ui-sm text-foreground-subtle">
+                        {plugin.description}
+                      </div>
+                    ) : null}
+                  </div>
+                </button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={intl.formatMessage({ id: "common.more" })}
+                      className="text-foreground-subtle"
+                    >
+                      <MoreHorizontal className="size-4" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      variant="destructive"
+                      disabled={operationId !== null}
+                      onSelect={() => uninstall.requestUninstall(plugin.id)}
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                      {intl.formatMessage({ id: "settings.extensions.uninstall" })}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <div className="flex shrink-0 items-center gap-2">
+                  {togglingPluginId === plugin.id ? (
+                    <Loader2
+                      className="size-4 animate-spin text-foreground-subtle"
+                      aria-label={intl.formatMessage({ id: "common.loading" })}
+                    />
+                  ) : null}
+                  <Switch
+                    data-testid="extensions-enabled-switch"
+                    data-plugin-id={plugin.id}
+                    checked={plugin.enabled}
+                    disabled={togglingPluginId === plugin.id}
+                    aria-busy={togglingPluginId === plugin.id}
+                    onCheckedChange={(enabled) => {
+                      void handleSetEnabled(plugin.id, enabled);
+                    }}
+                  />
+                </div>
+              </div>
+              {selectedPlugin?.id === plugin.id ? (
+                <div className="space-y-3 border-t border-border/50 bg-background px-4 py-3">
+                  {(() => {
+                    const warnings = pluginDiagnostics.filter(
+                      (diagnostic) =>
+                        diagnostic.pluginId === plugin.id && diagnostic.severity === "warning",
+                    );
+                    return warnings.length > 0 ? <PluginWarningList warnings={warnings} /> : null;
+                  })()}
+                  <PluginComponentGroups groups={buildInstalledPluginDisplayGroups(plugin)} />
+                </div>
+              ) : null}
+            </Fragment>
+          ))}
+        </div>
+      )}
+      <PluginUninstallConfirmDialog
+        open={uninstall.pendingPlugin !== null}
+        pluginName={uninstall.pendingPlugin?.name ?? ""}
+        pending={uninstall.uninstalling}
+        onCancel={uninstall.cancelUninstall}
+        onConfirm={() => void uninstall.confirmUninstall()}
+      />
+    </section>
+  );
+}

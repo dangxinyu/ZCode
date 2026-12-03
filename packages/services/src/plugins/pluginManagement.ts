@@ -11,11 +11,8 @@ import type { Event } from "@zcode/rpc";
 import type {
   ZCodePluginOperationProgressNotification,
   ZCodePluginsConfigureResult,
-  ZCodePluginsCancelOperationResult,
   ZCodePluginsDescribeResult,
-  ZCodePluginsInstallResult,
   ZCodePluginsListResult,
-  ZCodePluginsMarketplaceMutationResult,
   ZCodePluginsOverviewResult,
   ZCodePluginsReferenceCatalogResult,
   ZCodePluginsRestoreBuiltinResult,
@@ -26,21 +23,15 @@ import type {
 import { ServiceChannels } from "@zcode/shared";
 import { createServiceDescriptor } from "../descriptors.js";
 import type {
-  ZCodeAgentAddPluginMarketplaceParams,
   ZCodeAgentConfigurePluginParams,
-  ZCodeAgentCancelPluginOperationParams,
   ZCodeAgentDescribePluginParams,
-  ZCodeAgentInstallPluginParams,
   ZCodeAgentPluginReferenceCatalogParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
   ZCodeAgentResetPluginConfigParams,
   ZCodeAgentPluginViewParams,
-  ZCodeAgentRemovePluginMarketplaceParams,
   ZCodeAgentRestoreBuiltinPluginParams,
   ZCodeAgentSetPluginEnabledParams,
   ZCodeAgentUninstallPluginParams,
-  ZCodeAgentUpdatePluginMarketplaceParams,
-  ZCodeAgentUpdatePluginParams,
   ZCodeAgentValidatePluginParams,
 } from "../zcode-agent/zcodeAgentPluginParams.js";
 
@@ -61,21 +52,7 @@ export interface IPluginManagementService {
     operationId: string,
   ): Event<ZCodePluginOperationProgressNotification>;
   getPluginsOverview(params: ZCodeAgentPluginViewParams): Promise<ZCodePluginsOverviewResult>;
-  addPluginMarketplace(
-    params: ZCodeAgentAddPluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  removePluginMarketplace(
-    params: ZCodeAgentRemovePluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  updatePluginMarketplace(
-    params: ZCodeAgentUpdatePluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  installPlugin(params: ZCodeAgentInstallPluginParams): Promise<ZCodePluginsInstallResult>;
-  cancelPluginOperation(
-    params: ZCodeAgentCancelPluginOperationParams,
-  ): Promise<ZCodePluginsCancelOperationResult>;
   uninstallPlugin(params: ZCodeAgentUninstallPluginParams): Promise<ZCodePluginsUninstallResult>;
-  updatePlugin(params: ZCodeAgentUpdatePluginParams): Promise<ZCodePluginsInstallResult>;
   restoreBuiltinPlugin(
     params: ZCodeAgentRestoreBuiltinPluginParams,
   ): Promise<ZCodePluginsRestoreBuiltinResult>;

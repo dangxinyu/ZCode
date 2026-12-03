@@ -25,10 +25,7 @@ import {
   isPluginScopeWorkspaceConnected,
 } from "@/settings/PluginScopeMenu.js";
 import { PluginLoadingState, PluginSearchEmptyState } from "@/settings/PluginInstallEmptyState.js";
-import {
-  resolvePluginDisplayName,
-  resolveUniquePluginListingByName,
-} from "@/settings/pluginStoreListing.js";
+import { resolvePluginDisplayName } from "@zcode/shared";
 import { useTabStore } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
 import {
@@ -109,7 +106,6 @@ function resolveLatestReviewScopeTarget(
 function buildPluginHookRows(
   plugins: readonly Pick<ZCodePluginInfo, "enabled" | "hookDetails" | "id" | "name">[],
   installedPlugins: readonly Pick<ZCodeInstalledPluginSummary, "id" | "scope">[],
-  scopeMetadataKnown: boolean,
 ): PluginHookRow[] {
   const scopeByPluginId = new Map(
     installedPlugins.map((plugin) => [plugin.id, plugin.scope] as const),
@@ -121,7 +117,7 @@ function buildPluginHookRows(
       pluginId: plugin.id,
       pluginName: plugin.name,
       // overview 降级时 installedPlugins=[] 表示 scope 未知，不能伪造成 User。
-      pluginScope: scopeMetadataKnown ? scopeByPluginId.get(plugin.id) : undefined,
+      pluginScope: scopeByPluginId.get(plugin.id),
     })),
   );
 }
@@ -142,11 +138,7 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
   const confirmDialog = useConfirmDialog();
   const hooksState = useHooksStore();
   const plugins = usePluginManagementStore((state) => state.plugins);
-  const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
   const installedPlugins = usePluginManagementStore((state) => state.installedPlugins);
-  const marketplaceAvailabilityKnown = usePluginManagementStore(
-    (state) => state.marketplaceAvailabilityKnown,
-  );
   const pluginsLoading = usePluginManagementStore((state) => state.loading);
   const pluginsError = usePluginManagementStore((state) => state.error);
   const initializePlugins = usePluginManagementStore((state) => state.initialize);
@@ -221,12 +213,18 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
     [activeScope, hooksState.hooks],
   );
   const pluginHooks = useMemo(
-    () => buildPluginHookRows(plugins, installedPlugins, marketplaceAvailabilityKnown),
-    [installedPlugins, marketplaceAvailabilityKnown, plugins],
+    () => buildPluginHookRows(plugins, installedPlugins),
+    [installedPlugins, plugins],
   );
+  // listing 元数据只来自官方 bundled 目录 join 的已安装列表。
   const pluginListingById = useMemo(
-    () => new Map(availablePlugins.map((plugin) => [plugin.id, plugin.listing])),
-    [availablePlugins],
+    () =>
+      new Map(
+        installedPlugins.flatMap((plugin) =>
+          plugin.listing ? [[plugin.id, plugin.listing] as const] : [],
+        ),
+      ),
+    [installedPlugins],
   );
   const scopedPluginHooks = useMemo(
     () =>
@@ -553,9 +551,9 @@ export function HooksSection({ workspacePath, workspaceIdentity }: HooksSectionP
             resolvePluginDisplayName(
               {
                 name,
-                listing:
-                  (pluginId ? pluginListingById.get(pluginId) : undefined) ??
-                  resolveUniquePluginListingByName(availablePlugins, name),
+                ...(pluginId && pluginListingById.get(pluginId)
+                  ? { listing: pluginListingById.get(pluginId) }
+                  : {}),
               },
               locale,
             )

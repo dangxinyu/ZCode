@@ -45,6 +45,13 @@ export function enumeratePluginComponents(
   const mcpItems = collectMcpComponents(manifest, options);
   if (mcpItems.length > 0) groups.push({ kind: "mcp", items: mcpItems });
 
+  // 扩展声明段只从清单枚举（P10）：ui 排在 mcp 前、tool 排在 mcp 后（P12）。
+  const uiItems = collectUiComponents(manifest);
+  if (uiItems.length > 0) groups.splice(groups.length - (mcpItems.length > 0 ? 1 : 0), 0, { kind: "ui", items: uiItems });
+
+  const toolItems = collectToolComponents(manifest);
+  if (toolItems.length > 0) groups.push({ kind: "tool", items: toolItems });
+
   return groups;
 }
 
@@ -122,6 +129,20 @@ function collectSkillComponents(rootPath: string, manifestField: unknown): Plugi
     }
   }
   return items;
+}
+
+/** ui：清单 `ui.panels[]`，条目名取面板 id、描述取 title；只认 loader 写回的已校验声明。 */
+export function collectUiComponents(manifest: PluginManifest | null): PluginComponentItem[] {
+  const panels = manifest?.ui?.panels;
+  if (!panels) return [];
+  return panels.map((panel) => ({ name: panel.id, description: panel.title }));
+}
+
+/** tool：清单 `tools.tools[]`，名称与描述只来自清单（P3）。 */
+export function collectToolComponents(manifest: PluginManifest | null): PluginComponentItem[] {
+  const tools = manifest?.tools?.tools;
+  if (!tools) return [];
+  return tools.map((tool) => ({ name: tool.name, description: tool.description }));
 }
 
 /** hook：复用 loader 的来源发现规则，但只取事件名用于详情展示，不构造可执行 hook。 */

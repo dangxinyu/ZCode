@@ -35,9 +35,7 @@ import {
   zcodeBrowserListParamsSchema,
   zcodeBrowserExecuteParamsSchema,
   zcodePluginsConfigureResultSchema,
-  zcodePluginsInstallResultSchema,
   zcodePluginsListResultSchema,
-  zcodePluginsMarketplaceMutationResultSchema,
   zcodePluginsOverviewResultSchema,
   zcodeProcessChildProcessesResultSchema,
   type ZCodeProcessChildProcess,
@@ -52,7 +50,6 @@ import {
   zcodePluginOperationProgressNotificationSchema,
   zcodePluginsRestoreBuiltinResultSchema,
   zcodePluginsSetEnabledResultSchema,
-  zcodePluginsCancelOperationResultSchema,
   zcodePluginsUninstallResultSchema,
   zcodePluginsValidateResultSchema,
   zcodePluginsDescribeResultSchema,
@@ -158,14 +155,11 @@ import type {
   ZCodeAgentAppRuntimePreferences,
   ZCodeAgentRuntimeLifecycleEvent,
   ZCodeAgentRuntimeExitedEvent,
-  ZCodeAgentAddPluginMarketplaceParams,
   ZCodeAgentAppUsageParams,
-  ZCodeAgentCancelPluginOperationParams,
   ZCodeAgentCompactParams,
   ZCodeAgentConfigurePluginParams,
   ZCodeAgentResetPluginConfigParams,
   ZCodeAgentCreateSessionParams,
-  ZCodeAgentInstallPluginParams,
   ZCodeAgentGenerateWorkspaceTextParams,
   ZCodeAgentTestModelConnectivityParams,
   ZCodeAgentEmbedTextParams,
@@ -178,7 +172,6 @@ import type {
   ZCodeAgentReadSessionEventsParams,
   ZCodeAgentReadSessionMessagesParams,
   ZCodeAgentReadSessionParams,
-  ZCodeAgentRemovePluginMarketplaceParams,
   ZCodeAgentRespondSessionRuntimePreferencesParams,
   ZCodeAgentResumeSessionParams,
   ZCodeAgentSendPromptParams,
@@ -203,9 +196,7 @@ import type {
   ZCodeAgentResolveSuggestedPluginReferenceParams,
   ZCodeAgentPluginViewParams,
   ZCodeAgentUninstallPluginParams,
-  ZCodeAgentUpdatePluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
-  ZCodeAgentUpdatePluginMarketplaceParams,
   ZCodeAgentValidatePluginParams,
   ZCodeAgentDescribePluginParams,
   ZCodeAgentListMcpServerStatusesParams,
@@ -346,7 +337,6 @@ const MCP_STATUS_LANE_IDLE_TIMEOUT_MS = 5 * 60_000;
 const PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS = 5 * 60_000;
 /** 资源管理器每秒刷新；子进程映射是纯内存请求，超时就当本轮无映射，不能拖慢采样节拍。 */
 const CHILD_PROCESSES_REQUEST_TIMEOUT_MS = 800;
-const PLUGIN_OPERATION_CANCEL_REQUEST_TIMEOUT_MS = 5_000;
 const SESSION_COMPACT_REQUEST_TIMEOUT_MS = 5 * 60_000;
 
 interface PendingPermissionRequest {
@@ -4574,7 +4564,7 @@ export function createZCodeAgentService(
         {
           workspace: buildWorkspaceRef(params),
           stableId: params.stableId,
-          operationId: params.operationId,
+          ...(params.operationId ? { operationId: params.operationId } : {}),
           clientMode: params.clientMode,
           deliveryKind: params.deliveryKind,
         },
@@ -4631,75 +4621,6 @@ export function createZCodeAgentService(
       );
     },
 
-    async addPluginMarketplace(params: ZCodeAgentAddPluginMarketplaceParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsMarketplaceAdd,
-        {
-          workspace: buildWorkspaceRef(params),
-          source: params.source,
-          ...(params.dryRun !== undefined ? { dryRun: params.dryRun } : {}),
-          ...(params.operationId ? { operationId: params.operationId } : {}),
-        },
-        zcodePluginsMarketplaceMutationResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
-    async removePluginMarketplace(params: ZCodeAgentRemovePluginMarketplaceParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsMarketplaceRemove,
-        {
-          workspace: buildWorkspaceRef(params),
-          marketplace: params.marketplace,
-        },
-        zcodePluginsMarketplaceMutationResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
-    async updatePluginMarketplace(params: ZCodeAgentUpdatePluginMarketplaceParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsMarketplaceUpdate,
-        {
-          workspace: buildWorkspaceRef(params),
-          ...(params.marketplace ? { marketplace: params.marketplace } : {}),
-          ...(params.operationId ? { operationId: params.operationId } : {}),
-        },
-        zcodePluginsMarketplaceMutationResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
-    async installPlugin(params: ZCodeAgentInstallPluginParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsInstall,
-        {
-          workspace: buildWorkspaceRef(params),
-          pluginName: params.pluginName,
-          marketplace: params.marketplace,
-          ...(params.scope ? { scope: params.scope } : {}),
-          ...(params.dryRun !== undefined ? { dryRun: params.dryRun } : {}),
-          ...(params.operationId ? { operationId: params.operationId } : {}),
-        },
-        zcodePluginsInstallResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
-    async cancelPluginOperation(params: ZCodeAgentCancelPluginOperationParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsCancelOperation,
-        { operationId: params.operationId },
-        zcodePluginsCancelOperationResultSchema,
-        { timeoutMs: PLUGIN_OPERATION_CANCEL_REQUEST_TIMEOUT_MS },
-      );
-    },
-
     async uninstallPlugin(params: ZCodeAgentUninstallPluginParams) {
       const client = await getPluginManagementClient();
       return client.request(
@@ -4712,20 +4633,6 @@ export function createZCodeAgentService(
           ...(params.removeCache !== undefined ? { removeCache: params.removeCache } : {}),
         },
         zcodePluginsUninstallResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
-    async updatePlugin(params: ZCodeAgentUpdatePluginParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsUpdate,
-        {
-          workspace: buildWorkspaceRef(params),
-          ...(params.pluginId ? { pluginId: params.pluginId } : {}),
-          ...(params.marketplace ? { marketplace: params.marketplace } : {}),
-        },
-        zcodePluginsInstallResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
     },

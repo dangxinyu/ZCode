@@ -20,7 +20,7 @@ export const zhCN: ZCodeCopy = {
   doctor     检查运行时和打包假设
   login [zai|bigmodel]  通过浏览器授权登录
   logout     删除共享的 Z.AI 登录凭据
-  plugins    管理插件与市场（\`plugins list|install|uninstall|enable|disable|update|validate|marketplace ...\`；别名 plugin）
+  plugins    管理官方插件与扩展插件（\`plugins list|uninstall|enable|disable|validate ...\`；别名 plugin）
   skills     列出本地 skills（\`skills list\`）
   tui        打开终端 UI
   version    打印 CLI 版本

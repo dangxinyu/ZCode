@@ -50,7 +50,7 @@ export async function runWorkspaceOperation(
     });
     return isCurrentContext();
   } catch (error) {
-    // marketplace add/update 等通用操作失败：无插件目标，归属清空。
+    // 通用操作失败：无插件目标，归属清空。
     logger.error("[plugins] operation failed", { operationId, error: toMessage(error) });
     // 旧操作不能覆盖同一配置层中新操作的错误态；只有仍持有可见 operationId 的操作才回写。
     if (ownsVisibleOperation()) {
@@ -142,9 +142,6 @@ async function runLoadInto(
     const diagnostics = [...listResult.diagnostics, ...overviewResult.diagnostics];
     setIfCurrent({
       plugins: listResult.plugins,
-      marketplaces: overviewResult.marketplaces,
-      marketplaceAvailabilityKnown: true,
-      availablePlugins: overviewResult.availablePlugins,
       installedPlugins: overviewResult.installedPlugins,
       restorableBuiltins: overviewResult.restorableBuiltins,
       diagnostics,
@@ -165,11 +162,6 @@ async function runLoadInto(
       });
       setIfCurrent({
         plugins: result.plugins,
-        marketplaces: [],
-        // overview 失败时空数组表示“来源状态未知”，而不是“所有来源已删除”。
-        // 保留该边界，避免 list fallback 返回的 official/cache 插件被批量误判为孤立安装。
-        marketplaceAvailabilityKnown: false,
-        availablePlugins: [],
         installedPlugins: [],
         restorableBuiltins: [],
         diagnostics: result.diagnostics,
@@ -185,7 +177,6 @@ async function runLoadInto(
       });
       setIfCurrent({
         loading: false,
-        marketplaceAvailabilityKnown: false,
         lastFailedPluginId: null,
         error: listError instanceof Error ? listError.message : String(listError),
       });

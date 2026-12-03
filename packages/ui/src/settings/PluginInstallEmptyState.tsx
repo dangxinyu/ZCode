@@ -15,12 +15,16 @@ export function PluginSearchEmptyState({ label }: { label: string }) {
   );
 }
 
+/**
+ * 无安装入口的空态（市场订阅下线后不再提供「去商店」动作）。
+ * `actions` 只承载本地资源的新建入口（新建 hook / MCP / 命令），与安装无关。
+ */
 export function PluginInstallEmptyState({
   actions,
   description,
   title,
 }: {
-  actions: ReactNode;
+  actions?: ReactNode;
   description: string;
   title: string;
 }) {
@@ -30,7 +34,9 @@ export function PluginInstallEmptyState({
         <div className="text-ui-base font-medium text-foreground">{title}</div>
         <div className="text-ui-sm text-foreground-subtle">{description}</div>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-2">{actions}</div>
+      {actions ? (
+        <div className="flex flex-wrap items-center justify-center gap-2">{actions}</div>
+      ) : null}
     </div>
   );
 }

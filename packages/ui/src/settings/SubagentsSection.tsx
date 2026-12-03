@@ -72,12 +72,8 @@ import {
   PluginLoadingState,
   PluginSearchEmptyState,
 } from "@/settings/PluginInstallEmptyState.js";
-import {
-  resolvePluginDisplayName,
-  resolveUniquePluginListingByName,
-} from "@/settings/pluginStoreListing.js";
-import { PluginStoreAvatar } from "@/settings/PluginStoreAvatar.js";
-import type { StorePluginItem } from "@/settings/pluginStoreListing.js";
+import { resolvePluginDisplayName } from "@zcode/shared";
+import { PluginAvatar } from "@/settings/PluginAvatar.js";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 
 const AGENT_COLORS: AgentColor[] = [...SUBAGENT_COLORS];
@@ -456,7 +452,7 @@ function AgentListRow({
   onToggle,
 }: {
   agent: AgentSummary;
-  pluginIconItem?: Pick<StorePluginItem, "name" | "listing">;
+  pluginIconItem?: { id?: string; name: string; icon?: string };
   isOperating: boolean;
   modelGroups: readonly ModelSelectGroup[];
   modelSelectionView?: ModelSelectionView | null;
@@ -508,7 +504,7 @@ function AgentListRow({
     >
       <div className="relative shrink-0" aria-hidden="true">
         {pluginIconItem ? (
-          <PluginStoreAvatar
+          <PluginAvatar
             item={pluginIconItem}
             className="size-9 bg-background"
             fallbackIcon={<Bot className="size-4" />}
@@ -1267,7 +1263,7 @@ export function SubagentsSection({ onManageModels }: SubagentsSectionProps) {
   const { intl, locale } = useZCodeIntl();
   const confirmDialog = useConfirmDialog();
   const plugins = usePluginManagementStore((state) => state.plugins);
-  const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
+  const installedPlugins = usePluginManagementStore((state) => state.installedPlugins);
   const initializePlugins = usePluginManagementStore((state) => state.initialize);
   const localHostServices = useBaseWorkspaceServices();
   const modelSelectionRead = useModelSelectionServiceView(localHostServices.modelSelectionService);
@@ -1605,8 +1601,13 @@ export function SubagentsSection({ onManageModels }: SubagentsSectionProps) {
     [groupedAgents.plugin],
   );
   const pluginListingById = useMemo(
-    () => new Map(availablePlugins.map((plugin) => [plugin.id, plugin.listing])),
-    [availablePlugins],
+    () =>
+      new Map(
+        installedPlugins.flatMap((plugin) =>
+          plugin.listing ? [[plugin.id, plugin.listing] as const] : [],
+        ),
+      ),
+    [installedPlugins],
   );
   const pluginIconItemById = useMemo(
     () =>
@@ -1689,10 +1690,7 @@ export function SubagentsSection({ onManageModels }: SubagentsSectionProps) {
               agent.pluginId
                 ? pluginIconItemById.get(agent.pluginId)
                 : agent.pluginName
-                  ? {
-                      name: agent.pluginName,
-                      listing: resolveUniquePluginListingByName(availablePlugins, agent.pluginName),
-                    }
+                  ? { name: agent.pluginName }
                   : undefined
             }
             isOperating={operatingAgentId === agent.id || refreshing}
@@ -1810,12 +1808,9 @@ export function SubagentsSection({ onManageModels }: SubagentsSectionProps) {
                 title={resolvePluginDisplayName(
                   {
                     name: items[0]?.pluginName ?? pluginId,
-                    listing:
-                      (items[0]?.pluginId ? pluginListingById.get(items[0].pluginId) : undefined) ??
-                      resolveUniquePluginListingByName(
-                        availablePlugins,
-                        items[0]?.pluginName ?? pluginId,
-                      ),
+                    ...(items[0]?.pluginId && pluginListingById.get(items[0].pluginId)
+                      ? { listing: pluginListingById.get(items[0].pluginId) }
+                      : {}),
                   },
                   locale,
                 )}

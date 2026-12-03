@@ -23,7 +23,16 @@ export function isOfficialMarketplaceId(id: string): boolean {
   return id === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE;
 }
 
-export type PluginSource = "official" | "inline" | "cache";
+/**
+ * 扩展插件通道（`<pluginStorageRoot>/extensions/<name>/` 目录发现）。
+ * 作用域规则沿用现状：official → system，其余（含 extension）→ user。
+ */
+export type PluginSource = "official" | "inline" | "cache" | "extension";
+
+/** 扩展声明的 marketplace 段：扩展插件 id 固定为 `<name>@extension`。 */
+export const ZCODE_EXTENSION_PLUGIN_MARKETPLACE = "extension";
+/** 扩展插件在 plugin storage root 下的目录名（每个子目录一个插件）。 */
+export const ZCODE_EXTENSION_PLUGINS_DIR = "extensions";
 export type PluginDiagnosticSeverity = "warning" | "error";
 
 export type PluginDiagnosticCode =
@@ -52,7 +61,11 @@ export type PluginDiagnosticCode =
   | "plugin_variable_missing"
   | "plugin_duplicate_id"
   | "plugin_not_found"
-  | "plugin_ambiguous_name";
+  | "plugin_ambiguous_name"
+  | "plugin_tools_declaration_invalid"
+  | "plugin_tool_declaration_invalid"
+  | "plugin_ui_declaration_invalid"
+  | "plugin_ui_panel_declaration_invalid";
 
 export interface PluginUserConfigOption {
   default?: string | number | boolean;
@@ -93,8 +106,12 @@ export interface PluginHookDetail {
   type: "command" | "process";
 }
 
-/** 详情 UI 的组件分组类型，顺序与展示一致：agent / command / skill / hook / mcp。 */
-export type PluginComponentKind = "agent" | "command" | "skill" | "hook" | "mcp";
+/**
+ * 详情 UI 的组件分组类型，顺序与展示一致：agent / command / skill / hook / ui / mcp / tool。
+ * `ui` 与 `tool` 是扩展声明段（`manifest.ui` / `manifest.tools`）枚举出的组件，区块 1 只声明、
+ * 不接运行时（运行时分别由区块 3 / 区块 2 接入）。
+ */
+export type PluginComponentKind = "agent" | "command" | "skill" | "hook" | "ui" | "mcp" | "tool";
 
 export interface PluginComponentItem {
   name: string;
@@ -138,6 +155,54 @@ export interface PluginStoreListing {
   requiresPaidPlan?: boolean;
 }
 
+// ============================================================
+// 扩展声明段（Extension Declaration）：清单 `tools` / `ui` 两段。
+// 区块 1 只有声明语义（读取 / 校验 / 枚举）；entry 只是路径，区块 1 不打开它。
+// ============================================================
+
+/** 扩展代码运行时；区块 2 可扩枚举。 */
+export type PluginExtensionRuntime = "node-esm";
+
+/** `manifest.tools` 里的单个工具条目（动作类扩展）。 */
+export interface PluginToolDeclaration {
+  /** /^[a-z][a-z0-9_]{0,63}$/，插件内唯一。 */
+  name: string;
+  /** 必填非空：详情页不伪造描述，区块 2 的模型也靠它决定何时调用。 */
+  description: string;
+  /** 正整数；缺省值由区块 2 定。 */
+  timeoutMs?: number;
+  /** kebab-case；词表由区块 2 的 spec 定义，区块 1 只约束格式。 */
+  permissions?: string[];
+}
+
+export interface PluginToolsDeclaration {
+  runtime: PluginExtensionRuntime;
+  /** 插件根内相对路径。 */
+  entry: string;
+  /** 至少 1 项。 */
+  tools: PluginToolDeclaration[];
+}
+
+/** `manifest.ui.panels[]` 里的单个面板条目（界面类扩展）。 */
+export interface PluginUiPanelDeclaration {
+  /** /^[a-z][a-z0-9-]{0,63}$/，插件内唯一。 */
+  id: string;
+  /** 必填非空。 */
+  title: string;
+  titleI18n?: Record<string, string>;
+  /** 插件根内相对路径，区块 3 约定为 HTML 文档。 */
+  entry: string;
+  /** 面板挂载位置；区块 3 可扩枚举。 */
+  location: "side-pane" | "settings-section";
+  /** 词表由区块 3 的 spec 定义，区块 1 只约束格式。 */
+  permissions?: string[];
+}
+
+export interface PluginUiDeclaration {
+  /** 至少 1 项。 */
+  panels: PluginUiPanelDeclaration[];
+}
+
 export interface PluginManifest {
   agents?: unknown;
   author?: unknown;
@@ -156,6 +221,10 @@ export interface PluginManifest {
   repository?: string;
   settings?: unknown;
   skills?: unknown;
+  /** 扩展声明段：动作类扩展；经校验后由 loader 写回，非法时段为 undefined。 */
+  tools?: PluginToolsDeclaration;
+  /** 扩展声明段：界面类扩展；经校验后由 loader 写回，非法时段为 undefined。 */
+  ui?: PluginUiDeclaration;
   userConfig?: Record<string, PluginUserConfigOption>;
   version?: string;
 }
@@ -164,6 +233,10 @@ export interface PluginConfig {
   dirs: string[];
   enabled: boolean;
   enabledPlugins: Record<string, boolean>;
+  /**
+   * 市场订阅已下线（P17）：该字段只作类型占位，加载与解析层必须彻底忽略残留值
+   * （按未知字段处理——不报错、不生效），由这些市场安装的存量插件不再被发现。
+   */
   extraKnownMarketplaces: Record<string, PluginMarketplaceConfig>;
   options: Record<string, PluginOptionValues>;
   suppressedBuiltins: string[];

@@ -14,7 +14,7 @@ import {
 } from "@zcode/shared";
 import type {
   RemoteTarget,
-  ZCodeAvailablePluginSummary,
+  ZCodeInstalledPluginSummary,
   ZCodeAgentMcpServer,
   ZCodeMcpListMode,
   ZCodeMcpServer,
@@ -38,7 +38,7 @@ import {
 } from "@/settings/mcpSettingsShared.js";
 import { SettingsBreadcrumbReporter } from "@/settings/SettingsHeaderBreadcrumb.js";
 import { SettingsResourceHeaderActions } from "@/settings/SettingsResourceHeaderActions.js";
-import { PluginStoreAvatar } from "@/settings/PluginStoreAvatar.js";
+import { PluginAvatar } from "@/settings/PluginAvatar.js";
 import {
   PluginInstallEmptyState,
   PluginLoadingState,
@@ -50,7 +50,7 @@ import {
   groupPluginMcpServersByPlugin,
   type PluginMcpServerItem,
 } from "@/settings/pluginManagedResourceGroups.js";
-import { resolvePluginDisplayName } from "@/settings/pluginStoreListing.js";
+import { resolvePluginDisplayName } from "@zcode/shared";
 import {
   McpFailurePresentation,
   resolveMcpFailureMessageId,
@@ -418,7 +418,7 @@ function PluginMcpServerList({
   onOpenAuthorization,
 }: {
   items: PluginMcpServerItem[];
-  pluginListingById: ReadonlyMap<string, ZCodeAvailablePluginSummary["listing"]>;
+  pluginListingById: ReadonlyMap<string, ZCodeInstalledPluginSummary["listing"]>;
   onOpenAuthorization?: (item: PluginMcpServerItem) => void;
 }) {
   const { intl } = useZCodeIntl();
@@ -484,10 +484,13 @@ function PluginMcpServerList({
             data-testid={testId(TID_PLUGIN_MCP_SERVER_ROW, item.runtimeServerName)}
           >
             <div className="relative size-9 shrink-0" data-mcp-status-dot-placement="icon-corner">
-              <PluginStoreAvatar
+              <PluginAvatar
                 item={{
+                  id: item.pluginId,
                   name: item.pluginName,
-                  listing: pluginListingById.get(item.pluginId),
+                  ...(pluginListingById.get(item.pluginId)?.icon
+                    ? { icon: pluginListingById.get(item.pluginId)?.icon }
+                    : {}),
                 }}
                 className="size-9 bg-background"
               />
@@ -546,8 +549,6 @@ interface McpSettingsSectionProps {
   onVisibleCountChange?: (count: number) => void;
   onEditorOpenChange?: (open: boolean) => void;
   onFormScopeKeyChange?: (scopeKey: string | null) => void;
-  onOpenPluginStore?: () => void;
-  showMarketplaceBreadcrumb?: boolean;
 }
 
 export function McpSettingsSection({
@@ -563,8 +564,6 @@ export function McpSettingsSection({
   onVisibleCountChange,
   onEditorOpenChange,
   onFormScopeKeyChange,
-  onOpenPluginStore,
-  showMarketplaceBreadcrumb = false,
 }: McpSettingsSectionProps) {
   const { intl, locale } = useZCodeIntl();
   const confirmDialog = useConfirmDialog();
@@ -580,7 +579,6 @@ export function McpSettingsSection({
   const storedServers = useMcpStore((s) => s.servers);
   const storedStatusSnapshots = useMcpStore((s) => s.statusSnapshots);
   const plugins = usePluginManagementStore((state) => state.plugins);
-  const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
   const installedPlugins = usePluginManagementStore((state) => state.installedPlugins);
   const pluginStoreWorkspacePath = usePluginManagementStore((state) => state.workspacePath);
   const pluginStoreWorkspaceIdentity = usePluginManagementStore((state) => state.workspaceIdentity);
@@ -1178,10 +1176,17 @@ export function McpSettingsSection({
     scopeFilter,
     statusSnapshots,
   ]);
+  // listing 元数据只来自官方 bundled 目录 join 的已安装列表；缺失时由 shared 回退 canonical 名称。
   const pluginListingById = useMemo(
-    () => new Map(availablePlugins.map((plugin) => [plugin.id, plugin.listing])),
-    [availablePlugins],
+    () =>
+      new Map(
+        installedPlugins.flatMap((plugin) =>
+          plugin.listing ? [[plugin.id, plugin.listing] as const] : [],
+        ),
+      ),
+    [installedPlugins],
   );
+
   const filteredMcpCount = filteredServers.length + pluginMcpServers.length;
   const pluginMcpGroups = useMemo(
     () => groupPluginMcpServersByPlugin(pluginMcpServers),
@@ -1342,23 +1347,13 @@ export function McpSettingsSection({
       setEditorMode("form");
       onFormScopeKeyChange?.(null);
     };
-    const pluginsBreadcrumbLabel = intl.formatMessage({ id: "settings.plugins.title" });
     const formBreadcrumbLabel =
       editingServer?.name ?? intl.formatMessage({ id: "settings.mcp.form.createTitle" });
     return (
       <div className="space-y-6">
         <SettingsBreadcrumbReporter
-          items={
-            showMarketplaceBreadcrumb
-              ? [
-                  { label: pluginsBreadcrumbLabel, onSelect: closeFormView },
-                  { label: formBreadcrumbLabel },
-                ]
-              : [{ label: formBreadcrumbLabel }]
-          }
-          onSectionSelect={
-            showMarketplaceBreadcrumb && onOpenPluginStore ? onOpenPluginStore : closeFormView
-          }
+          items={[{ label: formBreadcrumbLabel, onSelect: closeFormView }]}
+          onSectionSelect={closeFormView}
         />
         <div className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -1541,7 +1536,9 @@ export function McpSettingsSection({
               title={resolvePluginDisplayName(
                 {
                   name: group.pluginName,
-                  listing: pluginListingById.get(group.pluginId),
+                  ...(pluginListingById.get(group.pluginId)
+                    ? { listing: pluginListingById.get(group.pluginId) }
+                    : {}),
                 },
                 locale,
               )}

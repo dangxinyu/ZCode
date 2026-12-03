@@ -21,43 +21,11 @@ export interface ZCodeAgentListMcpServerStatusesParams extends ZCodeAgentWorkspa
   mode?: ZCodeMcpListMode;
 }
 
-export interface ZCodeAgentAddPluginMarketplaceParams extends ZCodeAgentWorkspaceTarget {
-  dryRun?: boolean;
-  operationId?: string;
-  source: string;
-}
-
-export interface ZCodeAgentRemovePluginMarketplaceParams extends ZCodeAgentWorkspaceTarget {
-  marketplace: string;
-}
-
-export interface ZCodeAgentUpdatePluginMarketplaceParams extends ZCodeAgentWorkspaceTarget {
-  marketplace?: string;
-  operationId?: string;
-}
-
-export interface ZCodeAgentInstallPluginParams extends ZCodeAgentWorkspaceTarget {
-  dryRun?: boolean;
-  marketplace: string;
-  operationId?: string;
-  pluginName: string;
-  scope?: "user" | "workspace";
-}
-
-export interface ZCodeAgentCancelPluginOperationParams {
-  operationId: string;
-}
-
 export interface ZCodeAgentUninstallPluginParams extends ZCodeAgentWorkspaceTarget {
   marketplace?: string;
   pluginId?: string;
   pluginName?: string;
   removeCache?: boolean;
-}
-
-export interface ZCodeAgentUpdatePluginParams extends ZCodeAgentWorkspaceTarget {
-  pluginId?: string;
-  marketplace?: string;
 }
 
 export interface ZCodeAgentRestoreBuiltinPluginParams extends ZCodeAgentWorkspaceTarget {
@@ -109,7 +77,8 @@ export interface ZCodeAgentSkillReferenceCatalogParams extends ZCodeAgentWorkspa
 }
 export interface ZCodeAgentResolveSuggestedPluginReferenceParams extends ZCodeAgentWorkspaceTarget {
   stableId: string;
-  operationId: string;
+  /** 市场刷新随订阅下线；operationId 仅在需要进度订阅时传入，区块 1 的本地解析不再强制。 */
+  operationId?: string;
   clientMode: "desktop-continuous" | "web-remote-replayable";
   deliveryKind: "desktop-continuous" | "web-remote-replayable";
 }

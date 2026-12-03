@@ -4,7 +4,6 @@ import type {
   ZCodeInstalledPluginSummary,
   ZCodePluginDiagnostic,
   ZCodePluginInfo,
-  ZCodePluginMarketplaceSummary,
   ZCodePluginScope,
   ZCodePluginsDescribeResult,
 } from "@zcode/shared";
@@ -28,10 +27,6 @@ export interface PluginManagementState {
   workspaceIdentity: string | null;
   configScope: ZCodePluginScope | null;
   plugins: ZCodePluginInfo[];
-  marketplaces: ZCodePluginMarketplaceSummary[];
-  /** 最近一次 overview 是否成功；false 表示来源存在性未知，不能推导孤立状态。 */
-  marketplaceAvailabilityKnown: boolean;
-  availablePlugins: ZCodeAvailablePluginSummary[];
   installedPlugins: ZCodeInstalledPluginSummary[];
   restorableBuiltins: ZCodeAvailablePluginSummary[];
   diagnostics: ZCodePluginDiagnostic[];
@@ -39,7 +34,7 @@ export interface PluginManagementState {
   error: string | null;
   /**
    * 最近一次失败操作的归属插件：带 pluginId 的操作（如 setEnabled）失败写该
-   * id；无插件目标的操作（marketplace add/update/validate、列表加载、refresh）写 null。
+   * id；无插件目标的操作（列表加载、refresh）写 null。
    * 消费方（CUA 输入框按钮等）只应把「目标是自己」的 error 当成自身错误，避免共享
    * error 字段把无关失败误映射成自己的错误态。
    */
@@ -55,27 +50,11 @@ export interface PluginManagementState {
     pluginService: IPluginManagementService;
   }) => Promise<void>;
   refresh: (pluginService: IPluginManagementService) => Promise<void>;
-  addMarketplace: (source: string, pluginService: IPluginManagementService) => Promise<boolean>;
-  updateMarketplace: (
-    marketplace: string | null,
-    pluginService: IPluginManagementService,
-  ) => Promise<boolean>;
-  removeMarketplace: (
-    marketplace: string,
-    pluginService: IPluginManagementService,
-  ) => Promise<void>;
-  installPlugin: (
-    pluginName: string,
-    marketplace: string,
-    pluginService: IPluginManagementService,
-    scope?: ZCodePluginScope,
-  ) => Promise<void>;
   uninstallPlugin: (
     pluginId: string,
     pluginService: IPluginManagementService,
     removeCache?: boolean,
   ) => Promise<void>;
-  updatePlugin: (pluginId: string, pluginService: IPluginManagementService) => Promise<void>;
   restoreBuiltin: (pluginId: string, pluginService: IPluginManagementService) => Promise<void>;
   configurePlugin: (
     pluginId: string,
@@ -89,7 +68,6 @@ export interface PluginManagementState {
     pluginService: IPluginManagementService,
     scope?: ZCodePluginScope,
   ) => Promise<boolean>;
-  validateSource: (source: string, pluginService: IPluginManagementService) => Promise<void>;
   setEnabled: (
     pluginId: string,
     enabled: boolean,
@@ -110,21 +88,11 @@ function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function throwForErrorDiagnostic(diagnostics: ZCodePluginDiagnostic[]): void {
-  const blockingDiagnostic = diagnostics.find((diagnostic) => diagnostic.severity === "error");
-  if (blockingDiagnostic) {
-    throw new Error(blockingDiagnostic.message);
-  }
-}
-
 export const usePluginManagementStore = create<PluginManagementState>((set, get) => ({
   workspacePath: null,
   workspaceIdentity: null,
   configScope: null,
   plugins: [],
-  marketplaces: [],
-  marketplaceAvailabilityKnown: false,
-  availablePlugins: [],
   installedPlugins: [],
   restorableBuiltins: [],
   diagnostics: [],
@@ -155,7 +123,6 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
       configScope: normalizedConfigScope,
       // 有缓存时后台刷新、保留列表, 避免切换 workspace 时闪烁; 无缓存才显示阻塞 loading。
       loading: !hasCache,
-      marketplaceAvailabilityKnown: hasCache ? current.marketplaceAvailabilityKnown : false,
       error: null,
       lastFailedPluginId: null,
       // 配置保存后的 overview 刷新可能还没结束，用户已切到另一层配置视图；
@@ -185,91 +152,6 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
     });
   },
 
-  async addMarketplace(source, pluginService) {
-    return runWorkspaceOperation(
-      set,
-      get,
-      pluginService,
-      `marketplace:add:${source}`,
-      async (workspace) => {
-        await pluginService.addPluginMarketplace({
-          ...workspace,
-          source,
-        });
-      },
-    );
-  },
-
-  async updateMarketplace(marketplace, pluginService) {
-    let refreshError: string | null = null;
-    const succeeded = await runWorkspaceOperation(
-      set,
-      get,
-      pluginService,
-      `marketplace:update:${marketplace ?? "__all__"}`,
-      async (workspace) => {
-        const result = await pluginService.updatePluginMarketplace({
-          ...workspace,
-          ...(marketplace ? { marketplace } : {}),
-        });
-        // 刷新允许部分成功，因此仍要 reload overview 保留成功来源；但仅 warn
-        // 并返回 true，桌面与手机 Web 都会把旧快照误报成刷新成功。先记住错误，reload 后再写入
-        // 共用 store 的可见错误态，同时返回 false，让所有入口获得一致的部分失败语义。
-        const blockingDiagnostic = result.diagnostics?.find(
-          (diagnostic) => diagnostic.severity === "error",
-        );
-        if (blockingDiagnostic) {
-          refreshError = blockingDiagnostic.message;
-          logger.warn("[plugins] marketplace refresh partially failed", {
-            diagnostics: result.diagnostics,
-          });
-        }
-      },
-    );
-    if (succeeded && refreshError) {
-      // 列表刷新失败无插件目标，归属清空（不指向任何插件）。
-      set({ error: refreshError, lastFailedPluginId: null });
-      return false;
-    }
-    return succeeded;
-  },
-
-  async removeMarketplace(marketplace, pluginService) {
-    await runWorkspaceOperation(
-      set,
-      get,
-      pluginService,
-      `marketplace:remove:${marketplace}`,
-      async (workspace) => {
-        await pluginService.removePluginMarketplace({
-          ...workspace,
-          marketplace,
-        });
-      },
-    );
-  },
-
-  async installPlugin(pluginName, marketplace, pluginService, scope = "user") {
-    await runWorkspaceOperation(
-      set,
-      get,
-      pluginService,
-      `plugin:install:${pluginName}@${marketplace}`,
-      async (workspace) => {
-        const result = await pluginService.installPlugin({
-          ...workspace,
-          pluginName,
-          marketplace,
-          scope,
-        });
-        // CLI 为了保留结构化诊断，安装失败会返回成功的 RPC envelope，
-        // 并把实际错误放进 diagnostics。旧 UI 忽略返回值后继续刷新，看起来像按钮无响应，
-        // 也没有错误和重试入口；这里将 error diagnostic 收敛到既有 operation 错误态。
-        throwForErrorDiagnostic(result.diagnostics);
-      },
-    );
-  },
-
   async uninstallPlugin(pluginId, pluginService, removeCache = true) {
     await runWorkspaceOperation(
       set,
@@ -282,21 +164,6 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
           pluginId,
           removeCache,
         });
-      },
-    );
-  },
-
-  async updatePlugin(pluginId, pluginService) {
-    await runWorkspaceOperation(
-      set,
-      get,
-      pluginService,
-      `plugin:update:${pluginId}`,
-      async (workspace) => {
-        const result = await pluginService.updatePlugin({ ...workspace, pluginId });
-        // update 与 install 共享同一诊断式失败契约。抛入 runWorkspaceOperation 后不会
-        // 覆盖当前 overview，因此旧版本和 update badge 会一直保留到用户重试成功。
-        throwForErrorDiagnostic(result.diagnostics);
       },
     );
   },
@@ -345,25 +212,6 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
         });
       },
     );
-  },
-
-  async validateSource(source, pluginService) {
-    const { workspacePath, workspaceIdentity } = get();
-    if (!workspacePath) return;
-    set({ operationId: `marketplace:validate:${source}`, error: null });
-    try {
-      const result = await pluginService.validatePlugin({
-        workspacePath,
-        ...(workspaceIdentity ? { workspaceIdentity } : {}),
-        source,
-      });
-      set({ diagnostics: result.diagnostics });
-    } catch (error) {
-      logger.error("[plugins] validate source failed", { source, error: toMessage(error) });
-      set({ error: toMessage(error), lastFailedPluginId: null });
-    } finally {
-      set({ operationId: null });
-    }
   },
 
   async setEnabled(pluginId, enabled, pluginService, scope = "user") {

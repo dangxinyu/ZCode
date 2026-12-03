@@ -100,7 +100,6 @@ import {
   reorderSidebarPurposeSections,
 } from "@/lib/sidebarPurposeSectionPreferences.js";
 import { useShortcutCommandLabel } from "@/shortcuts/useShortcutBindings.js";
-import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
 import { closeOrchestrationPlanPage } from "@/lib/orchestrationPlanSync.js";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
 import {
@@ -272,9 +271,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   goForwardShortcutLabel: _goForwardShortcutLabel,
   onOpenCommandCenter,
   onOpenAutomations,
-  onOpenPluginStore,
+  onOpenExtensionsSettings,
   automationsActive = false,
-  pluginStoreActive = false,
   knowledgeActive = false,
   onFileTreeOpenChange,
 }: {
@@ -325,9 +323,8 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   goForwardShortcutLabel?: string;
   onOpenCommandCenter: () => void;
   onOpenAutomations?: () => void;
-  onOpenPluginStore?: () => void;
+  onOpenExtensionsSettings?: () => void;
   automationsActive?: boolean;
-  pluginStoreActive?: boolean;
   knowledgeActive?: boolean;
   onFileTreeOpenChange?: (open: boolean) => void;
 }) {
@@ -807,9 +804,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
     [setLocalePreference],
   );
 
-  const handleOpenPluginStoreMain = useCallback(() => {
-    onOpenPluginStore?.();
-  }, [onOpenPluginStore]);
+  const handleOpenExtensionsSettings = useCallback(() => {
+    onOpenExtensionsSettings?.();
+  }, [onOpenExtensionsSettings]);
   const handleOpenAutomationsMain = useCallback(() => {
     onOpenAutomations?.();
   }, [onOpenAutomations]);
@@ -1437,15 +1434,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
             </Button>
             <Button
               variant="ghost"
-              onClick={handleOpenPluginStoreMain}
+              onClick={handleOpenExtensionsSettings}
               data-icon="inline-start"
               data-testid="plugin-store-sidebar-open"
               size="lg"
-              aria-pressed={pluginStoreActive}
-              className={cn(
-                "w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground",
-                pluginStoreActive && "bg-selected text-foreground",
-              )}
+              className="w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground"
             >
               <Blocks className="size-4" />
               {intl.formatMessage({ id: "workspace.openPluginsSettings" })}

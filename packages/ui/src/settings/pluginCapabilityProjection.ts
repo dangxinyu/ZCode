@@ -1,7 +1,3 @@
-import {
-  resolveManagedPluginDisplay,
-  type StorePluginItem,
-} from "@/settings/pluginStoreListing.js";
 import type {
   SkillSummary,
   ZCodeCommand,
@@ -10,7 +6,25 @@ import type {
   ZCodePluginScope,
 } from "@zcode/shared";
 import { compareDocumentPluginPriority, isPluginCommand, isUserCommand } from "@zcode/shared";
+import { resolvePluginDisplayName } from "@zcode/shared";
 import { pluginSearchMatches } from "@/settings/pluginSearch.js";
+
+/**
+ * 用户可见名称：listing 元数据（displayName/displayNameI18n）缺失时回退 canonical slug。
+ * listing 来自官方 bundled 目录按 id join（已安装/内置行），缺失时不伪造。
+ */
+export function resolveManagedPluginDisplay(
+  plugin: Pick<ZCodePluginInfo, "id" | "name">,
+  installedListing: ZCodeInstalledPluginSummary["listing"] | undefined,
+  locale: string,
+): { name: string; description?: string } {
+  return {
+    name: resolvePluginDisplayName(
+      { name: plugin.name, ...(installedListing ? { listing: installedListing } : {}) },
+      locale,
+    ),
+  };
+}
 
 function canonicalPluginName(value: string): string {
   return value.trim().toLocaleLowerCase();
@@ -30,14 +44,17 @@ interface PluginSettingsGroups {
 }
 
 /**
- * 设置页只展示已物化的插件；Agent 为保留目标 Host 配置而返回的 missing 投影不能
- * 进入 Installed / Built-in，否则会出现“已安装分组 + 未安装状态”的矛盾行。
+ * 设置「官方插件」分区只展示已物化的官方插件与存量已装插件：
+ * - Agent 为保留目标 Host 配置而返回的 missing 投影不能进入，避免“已安装分组 + 未安装状态”矛盾行；
+ * - 扩展插件（source === "extension"）归属独立的「扩展插件」分区（P20 / P21），不得混入此处。
  */
 export function partitionPluginsForSettings(
   plugins: readonly ZCodePluginInfo[],
   builtInPluginIds: ReadonlySet<string>,
 ): PluginSettingsGroups {
-  const materializedPlugins = plugins.filter((plugin) => plugin.packageStatus !== "missing");
+  const materializedPlugins = plugins.filter(
+    (plugin) => plugin.packageStatus !== "missing" && plugin.source !== "extension",
+  );
   return {
     installed: materializedPlugins.filter((plugin) => !builtInPluginIds.has(plugin.id)),
     builtIn: materializedPlugins
@@ -49,23 +66,16 @@ export function partitionPluginsForSettings(
 export function filterPluginsByQuery(
   plugins: readonly ZCodePluginInfo[],
   query: string,
-  itemsById?: ReadonlyMap<string, StorePluginItem>,
-  locale = "en-US",
+  listingsById: ReadonlyMap<string, ZCodeInstalledPluginSummary["listing"]> = new Map(),
 ): ZCodePluginInfo[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
   if (!normalizedQuery) return [...plugins];
   return plugins.filter((plugin) => {
-    const candidate = itemsById?.get(plugin.id);
-    const item = candidate?.id === plugin.id ? candidate : undefined;
-    const display = resolveManagedPluginDisplay(plugin, item, locale);
+    const listing = listingsById.get(plugin.id);
     return pluginSearchMatches(
       normalizedQuery,
-      [plugin.name, plugin.id, plugin.marketplace, display.name, display.description],
-      [
-        plugin.name,
-        item?.listing?.displayName,
-        ...Object.values(item?.listing?.displayNameI18n ?? {}),
-      ],
+      [plugin.name, plugin.id, plugin.marketplace, plugin.description],
+      [plugin.name, listing?.displayName, ...Object.values(listing?.displayNameI18n ?? {})],
     );
   });
 }

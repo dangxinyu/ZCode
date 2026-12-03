@@ -1,11 +1,6 @@
 import { formatJson } from "@zcode/core";
-import type { GlobalOptions, JsonValue, RunContext } from "@zcode/shared-types";
-import type {
-  SetZCodePluginEnabledResult,
-  ZCodeAvailablePluginData,
-  ZCodeInstalledPluginData,
-  ZCodeMarketplaceSummaryData,
-} from "@zcode/bootstrap";
+import type { GlobalOptions, RunContext } from "@zcode/shared-types";
+import type { SetZCodePluginEnabledResult, ZCodeInstalledPluginData } from "@zcode/bootstrap";
 import type { PluginDiagnostic, PluginListItem, PluginListOutcome } from "./plugins-command-shared.js";
 
 export function writeWarnings(ctx: RunContext, diagnostics: readonly PluginDiagnostic[]): void {
@@ -42,41 +37,6 @@ export function formatHumanPluginList(outcome: PluginListOutcome, options: Globa
     for (const diagnostic of outcome.diagnostics) lines.push(formatDiagnosticLine(diagnostic));
   }
   return `${lines.join("\n")}\n`;
-}
-
-export function formatHumanAvailableList(plugins: readonly ZCodeAvailablePluginData[]): string {
-  if (plugins.length === 0) return "No plugins available from configured marketplaces.\n";
-  const lines = [`Available plugins (${plugins.length})`];
-  for (const plugin of plugins) {
-    const version = plugin.version ? ` ${plugin.version}` : "";
-    lines.push(`- ${plugin.id}${version} [${plugin.installed ? "installed" : "not installed"}]`);
-    if (plugin.description) lines.push(`  ${plugin.description}`);
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-export function formatHumanMarketplaceList(
-  marketplaces: readonly ZCodeMarketplaceSummaryData[],
-): string {
-  if (marketplaces.length === 0) return "No marketplaces configured.\n";
-  const lines = [`Marketplaces (${marketplaces.length})`];
-  for (const marketplace of marketplaces) {
-    const official = marketplace.isOfficial ? " [official]" : "";
-    lines.push(`- ${marketplace.id}${official}: ${marketplace.pluginCount} plugins`);
-    lines.push(`  source: ${formatMarketplaceSource(marketplace.source)}`);
-    if (marketplace.refreshFailure) {
-      lines.push(`  last refresh failed: ${marketplace.refreshFailure.message}`);
-    }
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-function formatMarketplaceSource(source: Record<string, unknown>): string {
-  const kind = typeof source.source === "string" ? source.source : "unknown";
-  const locator = ["url", "repo", "path", "package"]
-    .map((key) => source[key])
-    .find((value): value is string => typeof value === "string");
-  return locator ? `${kind} ${locator}` : kind;
 }
 
 export function formatHumanPluginSet(result: SetZCodePluginEnabledResult): string {
@@ -127,46 +87,6 @@ export function formatPluginJson(
   };
 }
 
-export function formatAvailablePluginJson(plugin: ZCodeAvailablePluginData) {
-  return {
-    id: plugin.id,
-    installed: plugin.installed,
-    marketplace: plugin.marketplace,
-    name: plugin.name,
-    ...(plugin.componentTypes ? { componentTypes: plugin.componentTypes } : {}),
-    ...(plugin.description ? { description: plugin.description } : {}),
-    ...(plugin.version ? { version: plugin.version } : {}),
-  };
-}
-
-export function formatInstalledPluginJson(plugin: ZCodeInstalledPluginData) {
-  return {
-    enabled: plugin.enabled,
-    id: plugin.id,
-    marketplace: plugin.marketplace,
-    name: plugin.name,
-    scope: plugin.scope,
-    ...(plugin.componentTypes ? { componentTypes: plugin.componentTypes } : {}),
-    ...(plugin.description ? { description: plugin.description } : {}),
-    ...(plugin.installPath ? { installPath: plugin.installPath } : {}),
-    ...(plugin.installedAt ? { installedAt: plugin.installedAt } : {}),
-    ...(plugin.version ? { version: plugin.version } : {}),
-  };
-}
-
-export function formatMarketplaceJson(marketplace: ZCodeMarketplaceSummaryData) {
-  return {
-    id: marketplace.id,
-    isOfficial: marketplace.isOfficial,
-    name: marketplace.name,
-    pluginCount: marketplace.pluginCount,
-    // marketplace source 在 bootstrap 契约里是 Record<string, unknown>，实际总是 JSON 可序列化对象。
-    source: marketplace.source as JsonValue,
-    ...(marketplace.description ? { description: marketplace.description } : {}),
-    ...(marketplace.lastUpdated ? { lastUpdated: marketplace.lastUpdated } : {}),
-    ...(marketplace.refreshFailure ? { refreshFailure: marketplace.refreshFailure } : {}),
-  };
-}
 
 function formatHookDetailJson(hook: PluginListItem["hookDetails"][number]) {
   return {

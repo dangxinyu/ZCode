@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 interface InstalledPluginRoot {
@@ -8,6 +9,8 @@ interface InstalledPluginRoot {
 }
 
 const INSTALLED_PLUGINS_FILE = "installed_plugins.json";
+const OFFICIAL_PLUGIN_MARKETPLACE_ID = "zcode-plugins-official";
+const EXTENSION_PLUGINS_DIR = "extensions";
 
 interface InstalledPluginRecord {
   id: string;
@@ -19,11 +22,39 @@ export async function readInstalledPluginRoots(
   pluginStorageRoot: string,
 ): Promise<InstalledPluginRoot[]> {
   const records = await readInstalledPluginRecords(pluginStorageRoot);
-  return records.map((record) => ({
-    defaultEnabled: false,
-    marketplace: record.marketplace,
-    rootPath: record.installPath,
-  }));
+  // 市场订阅已下线：installed_plugins.json 只认官方市场记录（个人市场残留彻底忽略，
+  // 磁盘 cache 原样保留）；扩展插件候选由 listExtensionPluginRoots 单独补充。
+  return [
+    ...records
+      .filter((record) => record.marketplace === OFFICIAL_PLUGIN_MARKETPLACE_ID)
+      .map((record) => ({
+        defaultEnabled: false,
+        marketplace: record.marketplace,
+        rootPath: record.installPath,
+      })),
+    ...(await listExtensionPluginRoots(pluginStorageRoot)).map((rootPath) => ({
+      defaultEnabled: false,
+      marketplace: "extension",
+      rootPath,
+    })),
+  ];
+}
+
+/** 扫描 `<pluginStorageRoot>/extensions/<dir>/`；文件与隐藏目录不算插件。 */
+async function listExtensionPluginRoots(pluginStorageRoot: string): Promise<string[]> {
+  const extensionsRoot = join(pluginStorageRoot, EXTENSION_PLUGINS_DIR);
+  let entries: Dirent[];
+  try {
+    entries = await readdir(extensionsRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const roots: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    roots.push(join(extensionsRoot, entry.name));
+  }
+  return roots.sort((left, right) => left.localeCompare(right));
 }
 
 async function readInstalledPluginRecords(
