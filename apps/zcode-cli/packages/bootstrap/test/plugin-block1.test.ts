@@ -80,7 +80,7 @@ test("场景 16：调用已删市场协议命令返回 Method not found 错误�
     },
   });
   const removedMethods = [
-    "plugins/install",
+    // plugins/install 已于第 6 版以「扩展插件本地导入」新语义回归（spec G 节），不再属于已删市场命令。
     "plugins/update",
     "plugins/cancelOperation",
     "plugins/marketplace/add",

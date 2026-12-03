@@ -1,5 +1,6 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { cp, mkdir, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { ZCODE_EXTENSION_PLUGINS_DIR } from "@zcode/contracts";
 import { directoryExists, isNotFoundError } from "./helpers.js";
 
@@ -61,4 +62,47 @@ export function removeExtensionPluginRoot(input: { rootPath: string; storageRoot
   }
   rmSync(target, { force: true, recursive: true });
   return true;
+}
+
+/**
+ * 安装扩展插件 = 把一个已通过清单校验的源目录整体复制进 extensions（spec G 节 P28–P29）。
+ * 清单校验（同一发现管线）由调用方完成并传入权威 `name`；这里只做路径与冲突的 fail-closed
+ * 裁决和复制：源必须存在且为目录；name 不得含路径分隔符（防穿越）；目标已存在即拒绝，
+ * 绝不覆盖。复制 IO 失败时删除半成品目录。
+ * 返回安装落点。`dataPath` 不在此创建（与发现时的约定一致）。
+ */
+export async function installExtensionPluginRoot(input: {
+  sourcePath: string;
+  storageRoot: string;
+  /** 清单校验后的插件名（PLUGIN_NAME_PATTERN 已保证不含路径分隔符，这里纵深防御再查一次）。 */
+  name: string;
+}): Promise<{ rootPath: string }> {
+  if (/[\\/]/.test(input.name) || input.name.startsWith(".")) {
+    throw new Error(`Invalid extension plugin name: ${input.name}`);
+  }
+  const source = resolve(input.sourcePath);
+  try {
+    if (!statSync(source).isDirectory()) {
+      throw new Error(`Extension plugin source is not a directory: ${source}`);
+    }
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      throw new Error(`Extension plugin source does not exist: ${source}`);
+    }
+    throw error;
+  }
+  const target = resolve(join(extensionPluginsRoot(input.storageRoot), input.name));
+  if (directoryExists(target)) {
+    throw new Error(`Extension plugin already installed: ${input.name} (${target})`);
+  }
+  await mkdir(dirname(target), { recursive: true });
+  try {
+    // 复制符号链接本身（dereference 缺省 false）：插件目录里的链接语义原样保留。
+    await cp(source, target, { recursive: true, errorOnExist: true, force: false });
+  } catch (error) {
+    // 半成品目录会污染发现通道：失败即清理（P29）。
+    await rm(target, { force: true, recursive: true });
+    throw error;
+  }
+  return { rootPath: target };
 }

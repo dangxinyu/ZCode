@@ -33,6 +33,7 @@ import type {
   ZCodeWorkflowsMoveResult,
   ZCodeWorkflowsRunsResult,
   ZCodeWorkflowsUpdateMetaResult,
+  ZCodePluginsInstallResult,
   ZCodePluginsUninstallResult,
   ZCodePluginsRestoreBuiltinResult,
   ZCodePluginsConfigureResult,
@@ -116,6 +117,7 @@ import type {
   ZCodeAgentPluginReferenceCatalogParams,
   ZCodeAgentSkillReferenceCatalogParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
+  ZCodeAgentInstallPluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
   ZCodeAgentSetPluginEnabledParams,
   ZCodeAgentSetAutomationEnabledParams,
@@ -666,6 +668,7 @@ export interface IZCodeAgentService {
     signal?: AbortSignal,
   ): Promise<ZCodeAgentLocalRuntimeChildProcesses[]>;
   uninstallPlugin(params: ZCodeAgentUninstallPluginParams): Promise<ZCodePluginsUninstallResult>;
+  installPlugin(params: ZCodeAgentInstallPluginParams): Promise<ZCodePluginsInstallResult>;
   restoreBuiltinPlugin(
     params: ZCodeAgentRestoreBuiltinPluginParams,
   ): Promise<ZCodePluginsRestoreBuiltinResult>;

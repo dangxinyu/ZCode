@@ -4,6 +4,7 @@ import {
   zcodePluginsOverviewParamsSchema,
   zcodePluginsListParamsSchema,
   zcodePluginsSetEnabledParamsSchema,
+  zcodePluginsInstallParamsSchema,
   zcodePluginsUninstallParamsSchema,
   zcodePluginsValidateParamsSchema,
   zcodePluginsDescribeParamsSchema,
@@ -15,6 +16,7 @@ import {
   type ZCodePluginInfo,
   type ZCodePluginsConfigureResult,
   type ZCodePluginsDescribeResult,
+  type ZCodePluginsInstallResult,
   type ZCodePluginsListResult,
   type ZCodePluginsOverviewResult,
   type ZCodePluginsRestoreBuiltinResult,
@@ -34,7 +36,12 @@ import {
   uninstallZCodeMarketplacePlugin,
   validateZCodePlugin,
 } from "../plugins.js";
-import { listInstalledPluginRecords } from "@zcode/adapters/plugins";
+import {
+  discoverNodePluginsSync,
+  installExtensionPluginRoot,
+  listInstalledPluginRecords,
+} from "@zcode/adapters/plugins";
+import { resolve as resolvePathNative } from "node:path";
 import { withPluginStorageLock } from "../lib/plugin-storage-lock.js";
 import { getCliStorageRoot, getPluginStorageRoot } from "../app/paths.js";
 import { resolveOfficialPluginHostMcpServerNames } from "../app/official-plugin-definitions.js";
@@ -237,6 +244,62 @@ export async function setPluginEnabled(
     },
     enabled: result.enabled,
   };
+}
+
+export async function installPlugin(
+  context: ZCodeProtocolAgentServerContext,
+  rawParams: unknown,
+): Promise<ZCodePluginsInstallResult> {
+  const params = parseParams(zcodePluginsInstallParamsSchema, rawParams);
+  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
+  return await withPluginStorageLock(pluginStorageRoot, async () => {
+    // spec G 节 P28：与发现同一管线校验源目录——把 sourcePath 当 inline 目录跑一次完整发现。
+    const sourcePath = resolvePathNative(params.sourcePath);
+    const outcome = discoverNodePluginsSync({
+      config: {
+        dirs: [sourcePath],
+        enabled: true,
+        enabledPlugins: {},
+        extraKnownMarketplaces: {},
+        options: {},
+        suppressedBuiltins: [],
+      },
+      storageRoot: pluginStorageRoot,
+      workingDirectory: params.workspace.workspacePath,
+    });
+    const sourcePlugin = outcome.plugins.find(
+      (plugin) => plugin.source === "inline" && plugin.rootPath === sourcePath,
+    );
+    // 清单缺失 / 非法（name 取不到）时这里为空：拒绝安装，诊断原样返回（P29，不抛协议错）。
+    if (!sourcePlugin) {
+      return { diagnostics: outcome.diagnostics.map(toPluginDiagnostic) };
+    }
+    // P29：冲突与复制裁决在 adapters 单点（目标已存在 / IO 失败抛错，半成品即清理）。
+    await installExtensionPluginRoot({
+      sourcePath,
+      storageRoot: pluginStorageRoot,
+      name: sourcePlugin.name,
+    });
+    // 重跑完整发现拿安装后的投影（source=extension、enabled=false，P30）。
+    const configResult = createPluginConfigView(context, params.workspace.workspacePath, undefined);
+    const installedOutcome = resolveZCodePlugins({
+      configResult,
+      logger: context.logger,
+      workingDirectory: params.workspace.workspacePath,
+    });
+    const installed = installedOutcome.plugins.find(
+      (plugin) => plugin.id === `${sourcePlugin.name}@extension`,
+    );
+    if (!installed) {
+      throw new Error(`Extension plugin installed but not discovered: ${sourcePlugin.name}`);
+    }
+    return {
+      plugin: toPluginInfo(installed, configResult),
+      diagnostics: outcome.diagnostics
+        .filter((diagnostic) => diagnostic.severity === "warning")
+        .map(toPluginDiagnostic),
+    };
+  });
 }
 
 export async function getPluginsOverview(

@@ -49,6 +49,7 @@ import {
   zcodePluginsResolveSuggestedReferenceResultSchema,
   zcodePluginOperationProgressNotificationSchema,
   zcodePluginsRestoreBuiltinResultSchema,
+  zcodePluginsInstallResultSchema,
   zcodePluginsSetEnabledResultSchema,
   zcodePluginsUninstallResultSchema,
   zcodePluginsValidateResultSchema,
@@ -194,6 +195,7 @@ import type {
   ZCodeAgentSavedWorkflowTarget,
   ZCodeAgentUpdateSavedWorkflowMetaParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
+  ZCodeAgentInstallPluginParams,
   ZCodeAgentPluginViewParams,
   ZCodeAgentUninstallPluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
@@ -4617,6 +4619,19 @@ export function createZCodeAgentService(
           ...(params.configScope ? { configScope: params.configScope } : {}),
         },
         zcodePluginsOverviewResultSchema,
+        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async installPlugin(params: ZCodeAgentInstallPluginParams) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        zcodeProtocolMethods.pluginsInstall,
+        {
+          workspace: buildWorkspaceRef(params),
+          sourcePath: params.sourcePath,
+        },
+        zcodePluginsInstallResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
     },

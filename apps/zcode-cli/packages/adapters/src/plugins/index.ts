@@ -83,9 +83,15 @@ export {
 export { writeBundledOfficialMarketplacePartitionSync } from "./official-marketplace.js";
 
 export {
+  installExtensionPluginRoot,
   listExtensionPluginRoots,
   removeExtensionPluginRoot,
 } from "./extension-plugins.js";
+
+export {
+  loadExtensionToolRuntime,
+  type ExtensionToolRuntime,
+} from "./extension-tool-loader.js";
 
 
 const ZCODE_MANIFEST_PATH = join(".zcode-plugin", "plugin.json");
@@ -354,6 +360,8 @@ function createPluginMetadata(
     rootPath: loaded.rootPath,
     skillCount: component.skillCount,
     skillRootCount: component.skillRoots.length,
+    // 区块 2：声明段投影随元数据下发；运行时资格裁决在 extension-tool-loader（E2-1）。
+    ...(loaded.manifest.tools ? { tools: loaded.manifest.tools } : {}),
     source: loaded.source,
     userConfig: loaded.manifest.userConfig,
     version: loaded.manifest.version,

@@ -21,6 +21,7 @@ import {
 } from "./tool-allowlist.js";
 import { isStaleBranchRuntimeTaskEvent } from "../methods/runtime-command-generation.js";
 import { resolveEnabledProjectMemoryRoot } from "./project-memory.js";
+import { registerExtensionTools } from "../../tool/extension-tools.js";
 
 const DEFAULT_SUBAGENT_BACKGROUND_BASH_MAX_MS = 3_600_000;
 const EMPTY_RUNTIME_HOOK_CONFIG = {
@@ -36,11 +37,28 @@ export function initializeRuntimeTooling(
   sessionId: SessionId,
 ): { executor: ToolExecutor; hookRunner?: HookRunner } {
   registerRuntimeBuiltInTools(runtime, deps);
+  registerRuntimeExtensionTools(runtime, deps);
   const hookRunner = createRuntimeHookRunner(runtime, deps, sessionId);
   return {
     executor: deps.toolExecutor ?? createRuntimeToolExecutor(runtime, deps, hookRunner),
     hookRunner,
   };
+}
+
+/**
+ * 扩展插件进程内工具注册（区块 2，spec core/specs/plugin-in-process-tools.md E2-7 / E2-8）。
+ * Port 由 bootstrap 在 App 构建期加载注入并冻结，这里同步注册即可，无需异步；
+ * 工具面与 MCP 同口径吃 toolAllowlist / toolDisallowlist。
+ */
+function registerRuntimeExtensionTools(
+  runtime: AgentRuntimeInternal,
+  deps: AgentRuntimeDeps,
+): void {
+  if (!deps.extensionToolPort) return;
+  registerExtensionTools(runtime.registry, deps.extensionToolPort, {
+    allowedTools: runtime.config.toolAllowlist,
+    disallowedTools: runtime.config.toolDisallowlist,
+  });
 }
 
 function registerRuntimeBuiltInTools(runtime: AgentRuntimeInternal, deps: AgentRuntimeDeps): void {

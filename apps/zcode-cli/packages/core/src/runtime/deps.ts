@@ -218,6 +218,7 @@ export type {
   McpConnectionSnapshot,
   McpPort,
   McpServerConfig,
+  ExtensionToolPort,
   SubagentPort,
   SubagentTaskSnapshot,
   ToolArtifactStorePort,

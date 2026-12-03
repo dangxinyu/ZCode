@@ -56,6 +56,7 @@ import {
   configurePlugin,
   describePlugin,
   getPluginsOverview,
+  installPlugin,
   listPlugins,
   resetPluginConfig,
   restoreBuiltinPlugin,
@@ -676,6 +677,8 @@ export class ZCodeProtocolAgentServer {
         return listChildProcesses(this.context.deps.mcpTelemetry?.listProcesses() ?? []);
       case zcodeProtocolMethods.runtimeCapabilities:
         return { independentPlanState: true };
+      case zcodeProtocolMethods.pluginsInstall:
+        return await installPlugin(this.context, request.params);
       case zcodeProtocolMethods.pluginsUninstall:
         return await uninstallPlugin(this.context, request.params);
       case zcodeProtocolMethods.pluginsRestoreBuiltin:

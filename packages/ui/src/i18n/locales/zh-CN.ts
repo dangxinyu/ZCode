@@ -47,7 +47,8 @@ const zhCN: Record<string, string> = {
   "knowledge.noOldDoc": "（新建功能点，无旧文档）",
   "knowledge.proposalsEmpty": "没有待确认的提案。",
   "knowledge.batchConfirm": "批量确认（{count}）",
-  "knowledge.batchConfirmDone": "批量确认完成：{committed} 条已合并，{skipped} 条版本冲突跳过，{failed} 条失败。",
+  "knowledge.batchConfirmDone":
+    "批量确认完成：{committed} 条已合并，{skipped} 条版本冲突跳过，{failed} 条失败。",
   "knowledge.openProposal": "查看合并 diff",
   "knowledge.sourceMcp": "外部 MCP",
   "knowledge.proposalToast": "有新的功能点提案待确认，可在知识库查看。",
@@ -59,7 +60,8 @@ const zhCN: Record<string, string> = {
   "knowledge.misattributed": "归属不对",
   "knowledge.partialAccept": "按章节接受",
   "knowledge.analyzeDocs": "分析现有文档",
-  "knowledge.analyzeDocsHint": "填文档路径或目录（每行一个）；目录自动展开 md/txt。≤20 份直接提炼；超过先勾范围，再派侦察子智能体读大概按主题聚类，主题清单经你确认后按主题派发；提案仍由你确认",
+  "knowledge.analyzeDocsHint":
+    "填文档路径或目录（每行一个）；目录自动展开 md/txt。≤20 份直接提炼；超过先勾范围，再派侦察子智能体读大概按主题聚类，主题清单经你确认后按主题派发；提案仍由你确认",
   "knowledge.analyzeDocsInventory": "扫描到 {count} 份文档，勾选要提炼的范围（按候选归属分组）",
   "knowledge.analyzeDocsUnassigned": "未归属（子智能体自行判定）",
   "knowledge.analyzeDocsTruncated": "超过展开上限 {max} 份，仅列出前 {max} 份",
@@ -67,7 +69,8 @@ const zhCN: Record<string, string> = {
   "knowledge.analyzeDocsNoneSelected": "至少勾选一份文档",
   "knowledge.analyzeWaitingScout": "侦察子智能体正在读文档并按主题聚类，完成后这里会出主题清单…",
   "knowledge.analyzeJumpToSession": "跳转查看该会话",
-  "knowledge.analyzeThemesHint": "按主题勾选要提炼的范围；一份文档可进多个主题，一个主题可涉及多个功能点",
+  "knowledge.analyzeThemesHint":
+    "按主题勾选要提炼的范围；一份文档可进多个主题，一个主题可涉及多个功能点",
   "knowledge.analyzeThemeDocs": "{count} 份文档",
   "knowledge.analyzeThemesNone": "至少勾选一个主题",
   "knowledge.analyzeThemesSent": "已按主题派发提炼子智能体，提案就绪后通知你确认",
@@ -77,7 +80,8 @@ const zhCN: Record<string, string> = {
   "knowledge.outcomePending": "待确认 {count}",
   "knowledge.outcomeCommitted": "已合并 {count}",
   "knowledge.outcomeRejected": "已拒绝 {count}",
-  "knowledge.analyzingEmpty": "没有登记的分析任务；点「提炼」或「分析现有文档」后会在这里列出工作会话",
+  "knowledge.analyzingEmpty":
+    "没有登记的分析任务；点「提炼」或「分析现有文档」后会在这里列出工作会话",
   "knowledge.analyzingRunning": "{count} 个子智能体运行中",
   "knowledge.analyzingDone": "已结束",
   "knowledge.analyzingDocs": "文档分析 · {count} 批",
@@ -88,7 +92,8 @@ const zhCN: Record<string, string> = {
   "knowledge.analyzingContinue": "手动派发第二阶段",
   "knowledge.analyzeAutoDispatched": "已自动派发第二阶段（{count} 个主题）。",
   "knowledge.analyzeAutoDispatchFailed": "自动派发失败，可在「分析中」手动派发。",
-  "knowledge.analyzeNotSpawned": "指令已发送但未检测到子智能体启动（口头交付），已重发仍失败，请重试。",
+  "knowledge.analyzeNotSpawned":
+    "指令已发送但未检测到子智能体启动（口头交付），已重发仍失败，请重试。",
   "knowledge.analyzeDocsPlaceholder": "docs/prd-xxx.md\n/Users/you/notes/yyy.md",
   "knowledge.analyzeDocsStart": "开始分析",
   "knowledge.analyzeDocsEmpty": "先填至少一个文档路径",
@@ -98,13 +103,15 @@ const zhCN: Record<string, string> = {
   "knowledge.analyzeDocsNoSession": "没有可承载分析的工作会话，请先打开一个任务",
   "knowledge.analyzeDocsSent": "已新建文档分析会话并派发子智能体，提案就绪后通知你确认",
   "knowledge.analyzeDocsFailed": "分析指令未送达会话，请切到该会话后重试",
-  "knowledge.analyzeDocsNotLanded": "指令未落库：该会话模型或运行时不可用（如鉴权失败），请切换模型/工作区后重试",
+  "knowledge.analyzeDocsNotLanded":
+    "指令未落库：该会话模型或运行时不可用（如鉴权失败），请切换模型/工作区后重试",
   "knowledge.partialAcceptHint": "取消勾选的章节保持原文不变；diff 展示的是将要提交的内容",
   "knowledge.pickTarget": "选择本次工作正确的功能点归属",
   "knowledge.correctionCreateNew": "新建功能点「{name}」",
   "knowledge.correctionSent": "已派纠正子智能体，改投「{name}」，新提案就绪后通知你确认",
   "knowledge.correctionFailed": "纠正指令未送达来源会话，请切到该会话后重试",
-  "knowledge.correctionSourceMissing": "提案没有来源会话（外部提交），无法自动纠正，请拒绝后重新提炼",
+  "knowledge.correctionSourceMissing":
+    "提案没有来源会话（外部提交），无法自动纠正，请拒绝后重新提炼",
   "knowledge.correct": "订正",
   "knowledge.delete": "删除",
   "knowledge.deleteConfirmTitle": "删除「{name}」？",
@@ -2397,9 +2404,14 @@ const zhCN: Record<string, string> = {
   "settings.mcp.remoteSync.noSelection": "请至少选择一个远端缺失的 MCP 服务器。",
   "settings.plugins.remoteContext": "当前远端工作区：{target}",
   // 远程同步入口由独立文案演进，曾混用小写；并排展示时统一为 Skill/MCP/Plugin。
-    "settings.extensions.title": "扩展插件",
-  "settings.extensions.description": "经 extensions 目录发现的代码扩展插件（tools / ui 声明），缺省停用；把插件目录放入 extensions 目录即完成安装。",
-  "settings.extensions.empty": "暂无扩展插件。把含 .zcode-plugin/plugin.json 的插件目录放入插件目录下的 extensions/ 后刷新。",
+  "settings.extensions.title": "扩展插件",
+  "settings.extensions.install": "安装插件（本地目录）",
+  "settings.extensions.install.success": "已安装扩展插件 {plugin}，缺省停用，启用后生效",
+  "settings.extensions.install.failed": "安装扩展插件失败",
+  "settings.extensions.description":
+    "经 extensions 目录发现的代码扩展插件（tools / ui 声明），缺省停用；把插件目录放入 extensions 目录即完成安装。",
+  "settings.extensions.empty":
+    "暂无扩展插件。把含 .zcode-plugin/plugin.json 的插件目录放入插件目录下的 extensions/ 后刷新。",
   "settings.extensions.uninstall": "卸载（删除目录）",
   "settings.extensions.toggle.enabled": "已启用扩展插件 {plugin}",
   "settings.extensions.toggle.disabled": "已停用扩展插件 {plugin}",
@@ -2408,8 +2420,9 @@ const zhCN: Record<string, string> = {
   "settings.plugins.detail.component.tool": "扩展工具",
   "chat.draft.suggestedPrompt.plugin.enabled": "已启用插件 {plugin}",
   "chat.draft.suggestedPrompt.plugin.enableFailed": "启用插件 {plugin} 失败",
-"settings.plugins.remoteSync.open": "同步 Plugin",
-  "settings.plugins.remoteSync.context": "把本地已安装插件的启用状态同步到远程目标：{target}（内容级同步将在后续版本提供）。",
+  "settings.plugins.remoteSync.open": "同步 Plugin",
+  "settings.plugins.remoteSync.context":
+    "把本地已安装插件的启用状态同步到远程目标：{target}（内容级同步将在后续版本提供）。",
   "settings.plugins.remoteSync.done": "同步完成",
   "settings.plugins.remoteSync.empty": "本地没有已安装插件可同步。",
   "settings.plugins.remoteSync.enabled": "已启用",

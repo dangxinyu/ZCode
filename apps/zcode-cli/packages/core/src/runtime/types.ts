@@ -82,6 +82,7 @@ import type {
   SkillPort,
   McpPort,
   McpServerConfig,
+  ExtensionToolPort,
   SubagentPort,
   ToolArtifactStorePort,
   ToolCallId,
@@ -338,6 +339,12 @@ export interface AgentRuntimeDeps {
   pdfDocumentPort?: PdfDocumentPort;
   skillPort?: SkillPort;
   mcpPort?: McpPort;
+  /**
+   * 扩展插件进程内工具端口（区块 2，spec core/specs/plugin-in-process-tools.md）。
+   * 由 bootstrap 在 App 构建期加载注入并冻结；initializeRuntimeTooling 据此注册
+   * `ext__*` 工具。缺席 = 无扩展工具。只在根会话运行时注入（子代理不下放，可推翻决策 6）。
+   */
+  extensionToolPort?: ExtensionToolPort;
   subagentPort?: SubagentPort;
   coordinatorResponsePort?: CoordinatorResponsePort;
   /** 工作流 actor 提交终态结果的端口；存在即作为 submit_result 工具的注册门。 */

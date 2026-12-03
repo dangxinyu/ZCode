@@ -28,6 +28,10 @@ _Avoid_: marketplace.json（那是目录，不是清单）
 清单 `tools` / `ui` 两段的统称。`tools` 声明进程内动作扩展（区块 2 接运行时），`ui` 声明界面面板（区块 3 接运行时）；区块内只有声明语义（读取、校验、枚举），不产生运行时效果。
 _Avoid_: 扩展代码、运行时插件
 
+**Extension Tool（扩展工具）**:
+扩展插件经 `tools` 声明段提供的进程内模型工具：`node-esm` 入口在 CLI 进程内 `import()` 加载，模型可见名 `ext__<插件名>__<工具名>`，逐调用必经权限确认（`needsApproval` 恒 true）。只有 `source === "extension"` 且启用的插件接运行时；官方 / 存量插件的声明段只展示不执行。`permissions` 词表（fs-read / fs-write / net / process / env-read）是声明性风险标注，不是沙箱。
+_Avoid_: 插件工具（与 MCP 插件工具混淆）、沙箱工具（进程内无沙箱）
+
 **Plugin Component（插件组件）**:
 从清单枚举出的能力条目，分组顺序 agent / command / skill / hook / ui / mcp / tool。枚举与启用态无关；`tool` / `ui` 只来自扩展声明段。
 _Avoid_: 把商店 listing 元数据称作组件

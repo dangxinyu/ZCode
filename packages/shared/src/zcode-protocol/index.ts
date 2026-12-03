@@ -3163,6 +3163,25 @@ export const zcodePluginsUninstallResultSchema = z
   .strict();
 export type ZCodePluginsUninstallResult = z.infer<typeof zcodePluginsUninstallResultSchema>;
 
+// 扩展插件本地导入安装（spec plugin-manifest-extensions.md G 节，第 6 版）：
+// 与已下线的市场安装无关。sourcePath 是用户提供的插件目录绝对路径，宿主按发现同一管线
+// 校验清单后整目录复制进 extensions；安装后缺省停用。
+export const zcodePluginsInstallParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    sourcePath: nonEmptyString,
+  })
+  .strict();
+export type ZCodePluginsInstallParams = z.infer<typeof zcodePluginsInstallParamsSchema>;
+export const zcodePluginsInstallResultSchema = z
+  .object({
+    // 安装被拒（清单非法 / 目标已存在等）时缺席，diagnostics 携带 error 级原因。
+    plugin: zcodePluginInfoSchema.optional(),
+    diagnostics: z.array(zcodePluginDiagnosticSchema),
+  })
+  .strict();
+export type ZCodePluginsInstallResult = z.infer<typeof zcodePluginsInstallResultSchema>;
+
 export const zcodePluginsRestoreBuiltinParamsSchema = z
   .object({
     workspace: zcodeWorkspaceRefSchema,
@@ -4065,6 +4084,7 @@ export const zcodeProtocolMethods = {
   workflowsMove: "workflows/move",
   pluginsResolveSuggestedReference: "plugins/resolveSuggestedReference",
   pluginsSetEnabled: "plugins/setEnabled",
+  pluginsInstall: "plugins/install",
   pluginsOverview: "plugins/overview",
   pluginsUninstall: "plugins/uninstall",
   pluginsRestoreBuiltin: "plugins/restoreBuiltin",

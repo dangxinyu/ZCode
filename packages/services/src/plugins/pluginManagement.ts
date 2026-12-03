@@ -12,6 +12,7 @@ import type {
   ZCodePluginOperationProgressNotification,
   ZCodePluginsConfigureResult,
   ZCodePluginsDescribeResult,
+  ZCodePluginsInstallResult,
   ZCodePluginsListResult,
   ZCodePluginsOverviewResult,
   ZCodePluginsReferenceCatalogResult,
@@ -29,6 +30,7 @@ import type {
   ZCodeAgentResolveSuggestedPluginReferenceParams,
   ZCodeAgentResetPluginConfigParams,
   ZCodeAgentPluginViewParams,
+  ZCodeAgentInstallPluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
   ZCodeAgentSetPluginEnabledParams,
   ZCodeAgentUninstallPluginParams,
@@ -53,6 +55,7 @@ export interface IPluginManagementService {
   ): Event<ZCodePluginOperationProgressNotification>;
   getPluginsOverview(params: ZCodeAgentPluginViewParams): Promise<ZCodePluginsOverviewResult>;
   uninstallPlugin(params: ZCodeAgentUninstallPluginParams): Promise<ZCodePluginsUninstallResult>;
+  installPlugin(params: ZCodeAgentInstallPluginParams): Promise<ZCodePluginsInstallResult>;
   restoreBuiltinPlugin(
     params: ZCodeAgentRestoreBuiltinPluginParams,
   ): Promise<ZCodePluginsRestoreBuiltinResult>;

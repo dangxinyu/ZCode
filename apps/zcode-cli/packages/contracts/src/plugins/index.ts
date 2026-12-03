@@ -65,7 +65,13 @@ export type PluginDiagnosticCode =
   | "plugin_tools_declaration_invalid"
   | "plugin_tool_declaration_invalid"
   | "plugin_ui_declaration_invalid"
-  | "plugin_ui_panel_declaration_invalid";
+  | "plugin_ui_panel_declaration_invalid"
+  // 区块 2：进程内工具运行时阶段（spec core/specs/plugin-in-process-tools.md），全部 warning。
+  | "plugin_tools_runtime_unavailable"
+  | "plugin_tools_runtime_invalid"
+  | "plugin_tools_permission_unknown"
+  | "plugin_tools_timeout_clamped"
+  | "plugin_tools_name_conflict";
 
 export interface PluginUserConfigOption {
   default?: string | number | boolean;
@@ -245,6 +251,11 @@ export interface PluginConfig {
 export interface PluginMetadata {
   /** manifest（plugin.json）里的作者名，规范化为字符串；商店信息缺失时作为详情页回退。 */
   author?: string;
+  /**
+   * 区块 1 校验写回后的 `tools` 声明段投影；仅描述，不构成运行时资格——
+   * 进程内工具的信任裁决在 loader（source === "extension" && enabled）。
+   */
+  tools?: PluginToolsDeclaration;
   authorUrl?: string;
   commandRootCount: number;
   /**
@@ -353,3 +364,6 @@ export interface PluginPort {
     options?: PluginOperationOptions,
   ): Promise<PluginLoadOutcome>;
 }
+
+// 区块 2：进程内工具契约（权限词表 / 模块契约 / ExtensionToolPort）。
+export * from "./extension-tools.js";

@@ -28,6 +28,12 @@ export interface ZCodeAgentUninstallPluginParams extends ZCodeAgentWorkspaceTarg
   removeCache?: boolean;
 }
 
+/** 扩展插件本地导入安装（spec plugin-manifest-extensions.md G 节）。 */
+export interface ZCodeAgentInstallPluginParams extends ZCodeAgentWorkspaceTarget {
+  /** 含清单的插件目录绝对路径；宿主按发现同一管线校验后复制进 extensions。 */
+  sourcePath: string;
+}
+
 export interface ZCodeAgentRestoreBuiltinPluginParams extends ZCodeAgentWorkspaceTarget {
   pluginId: string;
 }

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, MoreHorizontal, Trash2 } from "lucide-react";
+import { FolderPlus, Loader2, MoreHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { toast } from "@/components/ui/toast.js";
 import {
@@ -9,7 +9,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
 import { Switch } from "@/components/ui/switch.js";
+import { DirectoryBrowser } from "@/DirectoryBrowser.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
+import { useSelectDirectory } from "@/hooks/usePlatform.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { SettingsResourceHeaderActions } from "@/settings/SettingsResourceHeaderActions.js";
 import { PluginComponentGroups } from "@/settings/PluginComponentGroups.js";
@@ -47,9 +49,14 @@ export function ExtensionsSection({
   const currentConfigScope = usePluginManagementStore((state) => state.configScope);
   const initialize = usePluginManagementStore((state) => state.initialize);
   const setEnabled = usePluginManagementStore((state) => state.setEnabled);
+  const installPlugin = usePluginManagementStore((state) => state.installPlugin);
   const togglingPluginId = usePluginManagementStore((state) => state.togglingPluginId);
   const operationId = usePluginManagementStore((state) => state.operationId);
+  const selectDirectory = useSelectDirectory();
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null);
+  // 无系统选目录能力的端（Web 等）打开服务端目录浏览器选 agent 宿主机目录（P31）。
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [installing, setInstalling] = useState(false);
 
   const extensionPlugins = useMemo(
     () => plugins.filter((plugin) => plugin.source === "extension"),
@@ -126,13 +133,75 @@ export function ExtensionsSection({
     onAfterUninstall: refresh,
   });
 
+  const handleInstall = useCallback(
+    async (sourcePath: string) => {
+      setInstalling(true);
+      try {
+        const result = await installPlugin(sourcePath, pluginManagementService);
+        if (!result) {
+          toast(
+            usePluginManagementStore.getState().error ??
+              intl.formatMessage({ id: "settings.extensions.install.failed" }),
+            { variant: "warning" },
+          );
+          return;
+        }
+        if (!result.plugin) {
+          const reason =
+            result.diagnostics.find((diagnostic) => diagnostic.severity === "error")?.message ??
+            intl.formatMessage({ id: "settings.extensions.install.failed" });
+          toast(reason, { variant: "warning" });
+          return;
+        }
+        toast(
+          intl.formatMessage(
+            { id: "settings.extensions.install.success" },
+            { plugin: result.plugin.name },
+          ),
+        );
+        await refresh();
+      } finally {
+        setInstalling(false);
+      }
+    },
+    [installPlugin, intl, pluginManagementService, refresh],
+  );
+
+  // 桌面有系统选目录框直接选；返回 null = 当前端无该能力，打开服务端目录浏览器——
+  // 浏览的正是 agent 宿主机上的目录（本地 Web 与远程同一语义，P31）。
+  const handleInstallClick = useCallback(async () => {
+    const dir = await selectDirectory();
+    if (dir) {
+      void handleInstall(dir);
+      return;
+    }
+    setBrowserOpen(true);
+  }, [handleInstall, selectDirectory]);
+
   return (
     <section className="space-y-4" aria-labelledby="extensions-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-ui-sm text-foreground-subtle">
           {intl.formatMessage({ id: "settings.extensions.description" })}
         </p>
-        <SettingsResourceHeaderActions onRefresh={() => void refresh()} />
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="extensions-install-button"
+            disabled={installing || operationId !== null}
+            onClick={() => void handleInstallClick()}
+          >
+            {installing ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FolderPlus className="size-4" aria-hidden="true" />
+            )}
+            {intl.formatMessage({ id: "settings.extensions.install" })}
+          </Button>
+          <SettingsResourceHeaderActions onRefresh={() => void refresh()} />
+        </div>
       </div>
       {!workspacePath ? null : !targetServiceResolution.rpcReady ? (
         <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-ui-base text-foreground-subtle">
@@ -159,7 +228,9 @@ export function ExtensionsSection({
                 <button
                   type="button"
                   className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused"
-                  onClick={() => setSelectedPluginId(plugin.id === selectedPluginId ? null : plugin.id)}
+                  onClick={() =>
+                    setSelectedPluginId(plugin.id === selectedPluginId ? null : plugin.id)
+                  }
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
@@ -244,6 +315,16 @@ export function ExtensionsSection({
         onCancel={uninstall.cancelUninstall}
         onConfirm={() => void uninstall.confirmUninstall()}
       />
+      {browserOpen ? (
+        <DirectoryBrowser
+          services={targetServiceResolution.services}
+          onCancel={() => setBrowserOpen(false)}
+          onSelect={(path) => {
+            setBrowserOpen(false);
+            void handleInstall(path);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

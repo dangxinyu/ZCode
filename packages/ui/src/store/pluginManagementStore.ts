@@ -6,6 +6,7 @@ import type {
   ZCodePluginInfo,
   ZCodePluginScope,
   ZCodePluginsDescribeResult,
+  ZCodePluginsInstallResult,
 } from "@zcode/shared";
 import type { IPluginManagementService } from "@zcode/services";
 import { logger } from "@/logger.js";
@@ -55,6 +56,15 @@ export interface PluginManagementState {
     pluginService: IPluginManagementService,
     removeCache?: boolean,
   ) => Promise<void>;
+  /**
+   * 扩展插件本地导入安装（spec G 节）。成功返回协议结果（含安装后插件投影与警告诊断）；
+   * 被拒返回 result（plugin 缺席、diagnostics 带 error 原因）；协议/网络失败返回 null，
+   * 失败原因写 store.error。
+   */
+  installPlugin: (
+    sourcePath: string,
+    pluginService: IPluginManagementService,
+  ) => Promise<ZCodePluginsInstallResult | null>;
   restoreBuiltin: (pluginId: string, pluginService: IPluginManagementService) => Promise<void>;
   configurePlugin: (
     pluginId: string,
@@ -166,6 +176,23 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
         });
       },
     );
+  },
+
+  async installPlugin(sourcePath, pluginService) {
+    let result: ZCodePluginsInstallResult | null = null;
+    const ok = await runWorkspaceOperation(
+      set,
+      get,
+      pluginService,
+      `plugin:install:${sourcePath}`,
+      async (workspace) => {
+        result = await pluginService.installPlugin({
+          ...workspace,
+          sourcePath,
+        });
+      },
+    );
+    return ok ? result : null;
   },
 
   async restoreBuiltin(pluginId, pluginService) {

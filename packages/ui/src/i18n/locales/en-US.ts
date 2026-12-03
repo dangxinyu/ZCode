@@ -9,7 +9,8 @@ const enUS: Record<string, string> = {
   "knowledge.configureEmbedding": "Configure semantic recall",
   "knowledge.tabFeatures": "Features",
   "knowledge.tabProposals": "Pending",
-  "knowledge.empty": "No features yet. Use “Distill” at the top-right of a session to start accumulating.",
+  "knowledge.empty":
+    "No features yet. Use “Distill” at the top-right of a session to start accumulating.",
   "knowledge.noResults": "No hits. Try different wording, or check aliases / code paths.",
   "knowledge.unavailable": "Knowledge service is unavailable in this environment.",
   "knowledge.loading": "Loading…",
@@ -33,7 +34,7 @@ const enUS: Record<string, string> = {
   "knowledge.layer.vector": "vector",
   "knowledge.changeSummary": "Change summary",
   "knowledge.attribution": "Attribution",
-  "knowledge.attributionNewCategory": "New category \"{name}\"",
+  "knowledge.attributionNewCategory": 'New category "{name}"',
   "knowledge.attributionNoParent": "No category parent",
   "knowledge.entityMerge": "Merge into “{name}”",
   "knowledge.entityCreate": "New feature “{name}”",
@@ -49,37 +50,49 @@ const enUS: Record<string, string> = {
   "knowledge.noOldDoc": "(new feature, no prior doc)",
   "knowledge.proposalsEmpty": "No pending proposals.",
   "knowledge.batchConfirm": "Confirm all ({count})",
-  "knowledge.batchConfirmDone": "Batch confirm done: {committed} committed, {skipped} skipped (version conflict), {failed} failed.",
+  "knowledge.batchConfirmDone":
+    "Batch confirm done: {committed} committed, {skipped} skipped (version conflict), {failed} failed.",
   "knowledge.openProposal": "Review merge diff",
   "knowledge.sourceMcp": "External MCP",
   "knowledge.proposalToast": "A new feature proposal is awaiting review in the knowledge base.",
   "knowledge.distill": "Distill",
   "knowledge.tabShort": "Knowledge",
-  "knowledge.distillTooltip": "Dispatch a subagent in this session to distill this work into a feature living-doc proposal",
-  "knowledge.distillDispatched": "Dispatched a distill subagent in this session; you’ll be asked to confirm the proposal when it’s ready",
-  "knowledge.distillDispatchFailed": "The distill instruction couldn’t be sent (session busy or needs confirmation); please retry",
+  "knowledge.distillTooltip":
+    "Dispatch a subagent in this session to distill this work into a feature living-doc proposal",
+  "knowledge.distillDispatched":
+    "Dispatched a distill subagent in this session; you’ll be asked to confirm the proposal when it’s ready",
+  "knowledge.distillDispatchFailed":
+    "The distill instruction couldn’t be sent (session busy or needs confirmation); please retry",
   "knowledge.misattributed": "Wrong feature",
   "knowledge.partialAccept": "Accept by section",
   "knowledge.analyzeDocs": "Analyze existing docs",
-  "knowledge.analyzeDocsHint": "One path or directory per line; directories expand to md/txt. ≤20 docs distill directly; more picks scope, then a scout skims and clusters by theme; you confirm the theme list before per-theme dispatch; proposals still need your confirm",
-  "knowledge.analyzeDocsInventory": "Scanned {count} documents; check the scope to distill (grouped by candidate feature)",
+  "knowledge.analyzeDocsHint":
+    "One path or directory per line; directories expand to md/txt. ≤20 docs distill directly; more picks scope, then a scout skims and clusters by theme; you confirm the theme list before per-theme dispatch; proposals still need your confirm",
+  "knowledge.analyzeDocsInventory":
+    "Scanned {count} documents; check the scope to distill (grouped by candidate feature)",
   "knowledge.analyzeDocsUnassigned": "Unassigned (subagent decides)",
-  "knowledge.analyzeDocsTruncated": "More than the {max}-doc expansion cap; only the first {max} are listed",
+  "knowledge.analyzeDocsTruncated":
+    "More than the {max}-doc expansion cap; only the first {max} are listed",
   "knowledge.analyzeDocsBack": "Back to paths",
   "knowledge.analyzeDocsNoneSelected": "Check at least one document",
-  "knowledge.analyzeWaitingScout": "Scout subagent is skimming docs and clustering themes; the theme list will appear here…",
+  "knowledge.analyzeWaitingScout":
+    "Scout subagent is skimming docs and clustering themes; the theme list will appear here…",
   "knowledge.analyzeJumpToSession": "Open that session",
-  "knowledge.analyzeThemesHint": "Pick themes to distill; a doc may belong to several themes and a theme may touch several features",
+  "knowledge.analyzeThemesHint":
+    "Pick themes to distill; a doc may belong to several themes and a theme may touch several features",
   "knowledge.analyzeThemeDocs": "{count} docs",
   "knowledge.analyzeThemesNone": "Check at least one theme",
-  "knowledge.analyzeThemesSent": "Dispatched per-theme distill subagents; you’ll confirm proposals when ready",
+  "knowledge.analyzeThemesSent":
+    "Dispatched per-theme distill subagents; you’ll confirm proposals when ready",
   "knowledge.tabAnalyzing": "Analyzing",
   "knowledge.tabAnalysisDone": "Completed",
-  "knowledge.analyzingDoneEmpty": "No finished analyses yet; completed sessions list here with proposal outcomes",
+  "knowledge.analyzingDoneEmpty":
+    "No finished analyses yet; completed sessions list here with proposal outcomes",
   "knowledge.outcomePending": "{count} pending",
   "knowledge.outcomeCommitted": "{count} committed",
   "knowledge.outcomeRejected": "{count} rejected",
-  "knowledge.analyzingEmpty": "No recorded analysis runs; distill or doc-analysis sessions appear here",
+  "knowledge.analyzingEmpty":
+    "No recorded analysis runs; distill or doc-analysis sessions appear here",
   "knowledge.analyzingRunning": "{count} subagents running",
   "knowledge.analyzingDone": "Finished",
   "knowledge.analyzingDocs": "Doc analysis · {count} batches",
@@ -90,23 +103,33 @@ const enUS: Record<string, string> = {
   "knowledge.analyzingContinue": "Dispatch phase 2 manually",
   "knowledge.analyzeAutoDispatched": "Phase 2 auto-dispatched ({count} themes).",
   "knowledge.analyzeAutoDispatchFailed": "Auto-dispatch failed; dispatch manually from Analyzing.",
-  "knowledge.analyzeNotSpawned": "Instruction sent but no subagent spawned (verbal-only dispatch); retry failed, please retry.",
+  "knowledge.analyzeNotSpawned":
+    "Instruction sent but no subagent spawned (verbal-only dispatch); retry failed, please retry.",
   "knowledge.analyzeDocsPlaceholder": "docs/prd-xxx.md\n/Users/you/notes/yyy.md",
   "knowledge.analyzeDocsStart": "Start analysis",
   "knowledge.analyzeDocsEmpty": "Enter at least one document path",
-  "knowledge.analyzeDocsNoDocs": "No documents scanned: check the path exists and the directory contains md/markdown/txt",
+  "knowledge.analyzeDocsNoDocs":
+    "No documents scanned: check the path exists and the directory contains md/markdown/txt",
   "knowledge.analyzeModel": "Analysis model",
-  "knowledge.analyzeScoutDispatched": "Scout subagent dispatched; the theme checklist will pop up when ready",
+  "knowledge.analyzeScoutDispatched":
+    "Scout subagent dispatched; the theme checklist will pop up when ready",
   "knowledge.analyzeDocsNoSession": "No workspace session to host the analysis; open a task first",
-  "knowledge.analyzeDocsSent": "Created a doc-analysis session and dispatched subagents; you’ll confirm proposals when ready",
-  "knowledge.analyzeDocsFailed": "The analysis instruction didn’t reach the session; switch to it and retry",
-  "knowledge.analyzeDocsNotLanded": "Instruction not persisted: session model/runtime unavailable (e.g. auth failure); switch model/workspace and retry",
-  "knowledge.partialAcceptHint": "Unchecked sections keep the original text; the diff shows what will be committed",
+  "knowledge.analyzeDocsSent":
+    "Created a doc-analysis session and dispatched subagents; you’ll confirm proposals when ready",
+  "knowledge.analyzeDocsFailed":
+    "The analysis instruction didn’t reach the session; switch to it and retry",
+  "knowledge.analyzeDocsNotLanded":
+    "Instruction not persisted: session model/runtime unavailable (e.g. auth failure); switch model/workspace and retry",
+  "knowledge.partialAcceptHint":
+    "Unchecked sections keep the original text; the diff shows what will be committed",
   "knowledge.pickTarget": "Pick the feature this work actually belongs to",
   "knowledge.correctionCreateNew": "Create new feature “{name}”",
-  "knowledge.correctionSent": "Dispatched a correction subagent retargeting to “{name}”; you’ll confirm the new proposal when ready",
-  "knowledge.correctionFailed": "The correction instruction didn’t reach the source session; switch to it and retry",
-  "knowledge.correctionSourceMissing": "This proposal has no source session (external submit); reject it and distill again",
+  "knowledge.correctionSent":
+    "Dispatched a correction subagent retargeting to “{name}”; you’ll confirm the new proposal when ready",
+  "knowledge.correctionFailed":
+    "The correction instruction didn’t reach the source session; switch to it and retry",
+  "knowledge.correctionSourceMissing":
+    "This proposal has no source session (external submit); reject it and distill again",
   "knowledge.correct": "Correct",
   "knowledge.delete": "Delete",
   "knowledge.deleteConfirmTitle": "Delete “{name}”?",
@@ -115,8 +138,10 @@ const enUS: Record<string, string> = {
   "knowledge.deleteConfirmAction": "Delete",
   "knowledge.deleteDone": "Deleted “{name}”",
   "knowledge.deleteFailed": "Delete failed",
-  "knowledge.correctStarted": "Correction session created: describe the correction and send it; you’ll confirm the proposal when ready",
-  "knowledge.correctNoJump": "Correction session created in the zcode-kb workspace; open it from the workspace list",
+  "knowledge.correctStarted":
+    "Correction session created: describe the correction and send it; you’ll confirm the proposal when ready",
+  "knowledge.correctNoJump":
+    "Correction session created in the zcode-kb workspace; open it from the workspace list",
   "knowledge.correctReadFailed": "Failed to read the feature document; please retry",
   "knowledge.correctFailed": "Failed to create the correction session; please retry",
   "knowledge.embedding.title": "Semantic recall configuration",
@@ -2539,9 +2564,15 @@ const enUS: Record<string, string> = {
   "settings.mcp.remoteSync.selectionCount": "{selected}/{total} selected",
   "settings.mcp.remoteSync.noSelection": "Select at least one missing MCP server.",
   "settings.plugins.remoteContext": "Current remote workspace: {target}",
-    "settings.extensions.title": "Extension plugins",
-  "settings.extensions.description": "Code extension plugins discovered from the extensions directory (tools / ui declarations), disabled by default. Dropping a plugin directory into extensions/ installs it.",
-  "settings.extensions.empty": "No extension plugins yet. Place a plugin directory containing .zcode-plugin/plugin.json under the plugins directory's extensions/ and refresh.",
+  "settings.extensions.title": "Extension plugins",
+  "settings.extensions.install": "Install plugin (local directory)",
+  "settings.extensions.install.success":
+    "Installed extension plugin {plugin}; it stays disabled until you enable it",
+  "settings.extensions.install.failed": "Failed to install extension plugin",
+  "settings.extensions.description":
+    "Code extension plugins discovered from the extensions directory (tools / ui declarations), disabled by default. Dropping a plugin directory into extensions/ installs it.",
+  "settings.extensions.empty":
+    "No extension plugins yet. Place a plugin directory containing .zcode-plugin/plugin.json under the plugins directory's extensions/ and refresh.",
   "settings.extensions.uninstall": "Uninstall (delete directory)",
   "settings.extensions.toggle.enabled": "Enabled extension plugin {plugin}",
   "settings.extensions.toggle.disabled": "Disabled extension plugin {plugin}",
@@ -2550,8 +2581,9 @@ const enUS: Record<string, string> = {
   "settings.plugins.detail.component.tool": "Extension tools",
   "chat.draft.suggestedPrompt.plugin.enabled": "Enabled plugin {plugin}",
   "chat.draft.suggestedPrompt.plugin.enableFailed": "Failed to enable plugin {plugin}",
-"settings.plugins.remoteSync.open": "Sync Plugin",
-  "settings.plugins.remoteSync.context": "Mirror the enabled state of locally installed plugins to the remote target: {target} (content sync ships in a later release).",
+  "settings.plugins.remoteSync.open": "Sync Plugin",
+  "settings.plugins.remoteSync.context":
+    "Mirror the enabled state of locally installed plugins to the remote target: {target} (content sync ships in a later release).",
   "settings.plugins.remoteSync.done": "Sync complete",
   "settings.plugins.remoteSync.empty": "No installed plugins to sync.",
   "settings.plugins.remoteSync.enabled": "Enabled",

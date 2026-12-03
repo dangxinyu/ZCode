@@ -15,10 +15,14 @@
 > - 第 4 版（2026-12-02）：确认项全部收敛（结论见文末「已确认的决定」）。关键变化：
 >   个人市场残留配置从「只读兼容」改为**彻底忽略**（存量个人市场插件不再发现）；`plugin-sync`
 >   保留并定向改造为扩展插件的远程同步（区块 4 定义）；「deepseek harness」不再跟踪。
-> - 第 5 版（2026-12-02，当前，实现后同步）：按用户实测决策调整**工作区侧边栏「插件」入口落点为直达
+> - 第 5 版（2026-12-02，实现后同步）：按用户实测决策调整**工作区侧边栏「插件」入口落点为直达
 >   设置「扩展插件」分区**（而非「官方插件」）；同步移除清单中的实现细节（`PluginAvatar` 改名复用、
 >   `WorkspacePluginPreview` 随商店视图删除、`settingsNavigation` 补齐 `extensions` 守卫）并清理
 >   第 4 版遗留的重复行与旧表述。
+> - 第 6 版（2026-12-03，当前）：新增 **G 节「安装（本地目录导入）」**。用户决定：打包后的应用
+>   不能要求用户手拷目录，扩展插件要有安装机制；`plugins/install` 协议词以**扩展插件本地导入**
+>   的新语义回归（与已下线的市场安装无关；市场 / zip / 远程安装仍归区块 4）。原「场景 16」对
+>   `plugins/install` 的 Method not found 断言相应收窄（其余已删命令维持）。
 
 ## 背景与问题
 
@@ -127,6 +131,26 @@ P26. **复用加载管线**：扩展插件候选走同一 `discoverPluginsSync`�
 P27. **与官方 / 存量插件同名**：id 不同不会按重复 id 丢弃；名称级冲突（skills / commands / MCP
      server 名）沿用现有 `conflictingPluginIds` fail-closed 机制，不新增规则。
 
+### G. 安装（本地目录导入，第 6 版新增）
+
+P28. **安装 = 校验后复制**：用户给出一个含清单的插件目录绝对路径（`sourcePath`），宿主用与发现
+     同一管线（P26）校验该目录，通过后把整个目录（含 `node_modules` 等依赖，工具模块可能自带）
+     递归复制到 `<pluginStorageRoot>/extensions/<清单 name>/`。「目录即安装」的发现约定不变：
+     安装只是把目录送进发现通道的受控入口，不引入任何注册表或安装记录文件。
+P29. **fail-closed，绝不覆盖**：清单缺失或非法（name 取不到，含 name 不匹配
+     `PLUGIN_NAME_PATTERN`，因此路径穿越天然被拒）→ 拒绝安装并在 result `diagnostics` 里
+     返回 error 级诊断（`plugin` 缺席）；sourcePath 不存在 / 不是目录、目标
+     `<extensions>/<name>` 已存在（重复安装先卸载再装）、复制过程 IO 失败 → 以协议错误拒绝
+     （消息透出原因，复制失败时删除半成品目录）。
+P30. **安装后缺省停用**（P24 一致）：安装不改 `enabledPlugins`，用户在设置分区显式启用后才接入
+     运行时（区块 2 的加载条件 `enabled` 不变）。
+P31. **协议与 UI**：协议方法 `plugins/install`（params：`workspace` + `sourcePath`，result：
+     `plugin` + `diagnostics`）；设置「扩展插件」分区提供安装入口——桌面经
+     `IPlatformService.selectDirectory()` 选目录，Web / 远程等无系统选目录能力的端打开
+     服务端目录浏览器（`DirectoryBrowser`）选择 agent 宿主机上的目录（本地 Web 与远程同一
+     语义）。安装 / 卸载等存储变更与 `withPluginStorageLock` 同一互斥域。zip / 市场 / 远程
+     安装仍归区块 4。
+
 ## 移除清单（仅市场订阅渠道；官方插件相关一律不动）
 
 路径相对仓库根。「保留但收窄」指文件留下、删掉市场分支。
@@ -149,7 +173,8 @@ P27. **与官方 / 存量插件同名**：id 不同不会按重复 id 丢弃；�
 
 | 项 | 处理 |
 | --- | --- |
-| `plugins/marketplace/add`、`remove`、`update`、`plugins/install`、`plugins/update`、`plugins/cancelOperation` | 命令与 schema 删除 |
+| `plugins/marketplace/add`、`remove`、`update`、`plugins/update`、`plugins/cancelOperation` | 命令与 schema 删除 |
+| `plugins/install` | 市场安装语义删除；第 6 版起以**扩展插件本地导入**新语义回归（G 节） |
 | `plugins/overview`、`plugins/validate`、`pluginsDescribe` | 保留（官方插件页与扩展插件页、存量详情仍用）；overview 里的市场列表字段收窄 |
 | `plugins/restoreBuiltin`、`setEnabled`、`uninstall`、`configure`、`resetConfig`、`list`、`referenceCatalog*`、`resolveSuggestedReference` | 保留 |
 
