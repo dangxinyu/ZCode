@@ -53,6 +53,7 @@ import {
   zcodePluginOperationProgressNotificationSchema,
   zcodePluginsRestoreBuiltinResultSchema,
   zcodePluginsInstallResultSchema,
+  zcodePluginsReconcileResultSchema,
   zcodePluginsSetEnabledResultSchema,
   zcodePluginsUninstallResultSchema,
   zcodePluginsValidateResultSchema,
@@ -199,6 +200,7 @@ import type {
   ZCodeAgentUpdateSavedWorkflowMetaParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
   ZCodeAgentInstallPluginParams,
+  ZCodeAgentUpgradePluginParams,
   ZCodeAgentPluginViewParams,
   ZCodeAgentUninstallPluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
@@ -3702,6 +3704,40 @@ export function createZCodeAgentService(
     return (await getOrStartReadOnlyClient(params)).client;
   }
 
+  /**
+   * 区块 4 热应用扇出（spec bootstrap/specs/plugin-lifecycle.md L1 / L5）：插件管理在独立
+   * 管理进程里落盘，会话注册表在各会话进程里——把 `plugins/reconcile` 发给同一宿主上的
+   * 全部活跃会话 client（扩展插件是 user 级，与工作区无关）。只走既有活跃 client（它们
+   * 已由 owner/lease 路由归属），不新拉进程；best-effort，失败只记日志——下一次 App
+   * 构建会走同一 loader 收敛。管理进程恒在本机（固定 cwd 的控制面进程），所以只扇出
+   * 本机 client；远程连接有各自的 agent service 实例，由那一侧的同一入口扇出。
+   */
+  async function reconcileActiveSessionsAfterExtensionChange(): Promise<void> {
+    const targets = [...activeClientsByWorkspaceKey.values()].filter(
+      (active) =>
+        !(
+          active.workspace.workspaceIdentity &&
+          isRemoteWorkspaceIdentity(active.workspace.workspaceIdentity)
+        ),
+    );
+    await Promise.all(
+      targets.map(async (active) => {
+        try {
+          await active.client.request(
+            zcodeProtocolMethods.pluginsReconcile,
+            { workspace: buildWorkspaceRef(active.workspace) },
+            zcodePluginsReconcileResultSchema,
+            { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
+          );
+        } catch (error) {
+          logger.warn(undefined, "扩展插件热应用扇出失败（下次 App 构建会收敛）", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }),
+    );
+  }
+
   async function getPluginManagementClient(): Promise<ZCodeProtocolClient> {
     const workspace = { workspacePath: ensurePluginManagementWorkspacePath() };
     const client = await pluginProcessManager.getClient(workspace);
@@ -4719,7 +4755,7 @@ export function createZCodeAgentService(
 
     async installPlugin(params: ZCodeAgentInstallPluginParams) {
       const client = await getPluginManagementClient();
-      return client.request(
+      const result = await client.request(
         zcodeProtocolMethods.pluginsInstall,
         {
           workspace: buildWorkspaceRef(params),
@@ -4728,11 +4764,34 @@ export function createZCodeAgentService(
         zcodePluginsInstallResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
+      if (result.plugin?.source === "extension") {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
+    },
+
+    async upgradePlugin(params: ZCodeAgentUpgradePluginParams) {
+      const client = await getPluginManagementClient();
+      // 被拒（清单非法 / name 不符 / 未安装）时 plugin 缺席，不扇出。
+      const result = await client.request(
+        zcodeProtocolMethods.pluginsUpgrade,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          sourcePath: params.sourcePath,
+        },
+        zcodePluginsInstallResultSchema,
+        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
+      );
+      if (result.plugin?.source === "extension") {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
     },
 
     async uninstallPlugin(params: ZCodeAgentUninstallPluginParams) {
       const client = await getPluginManagementClient();
-      return client.request(
+      const result = await client.request(
         zcodeProtocolMethods.pluginsUninstall,
         {
           workspace: buildWorkspaceRef(params),
@@ -4744,6 +4803,10 @@ export function createZCodeAgentService(
         zcodePluginsUninstallResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
+      if ((params.pluginId ?? "").endsWith("@extension") && result.removedPlugin) {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
     },
 
     async restoreBuiltinPlugin(params: ZCodeAgentRestoreBuiltinPluginParams) {
@@ -4821,7 +4884,7 @@ export function createZCodeAgentService(
 
     async setPluginEnabled(params: ZCodeAgentSetPluginEnabledParams) {
       const client = await getPluginManagementClient();
-      return client.request(
+      const result = await client.request(
         zcodeProtocolMethods.pluginsSetEnabled,
         {
           workspace: buildWorkspaceRef(params),
@@ -4833,6 +4896,10 @@ export function createZCodeAgentService(
         zcodePluginsSetEnabledResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
+      if (params.pluginId.endsWith("@extension")) {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
     },
 
     async listAutomations(params: ZCodeAgentWorkspaceTarget) {

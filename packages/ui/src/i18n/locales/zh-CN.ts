@@ -2408,6 +2408,9 @@ const zhCN: Record<string, string> = {
   "settings.extensions.install": "安装插件（本地目录）",
   "settings.extensions.install.success": "已安装扩展插件 {plugin}，缺省停用，启用后生效",
   "settings.extensions.install.failed": "安装扩展插件失败",
+  "settings.extensions.upgrade": "升级（选择新版本目录）",
+  "settings.extensions.upgrade.success": "已升级扩展插件 {plugin} 到 v{version}，启停状态与数据保留",
+  "settings.extensions.upgrade.failed": "升级扩展插件 {plugin} 失败",
   "settings.extensions.description":
     "经 extensions 目录发现的代码扩展插件（tools / ui 声明），缺省停用；把插件目录放入 extensions 目录即完成安装。",
   "settings.extensions.empty":
@@ -2435,6 +2438,8 @@ const zhCN: Record<string, string> = {
   "extensionPanels.location.composer-strip": "输入框上方气泡",
   "extensionPanels.location.draft-capsule": "新建任务·问候语下方",
   "extensionPanels.location.draft-shortcut": "新建任务·输入框下方",
+  "extensionPanels.location.floating": "悬浮窗",
+  "extensionPanels.floatingToggleCollapse": "收起 / 展开悬浮窗",
   "extensionPanels.location.side-pane": "侧边面板",
   "extensionPanels.location.settings-section": "扩展插件设置页",
   "extensionPanels.location.sidebar-item": "左侧导航条目",
@@ -2456,7 +2461,7 @@ const zhCN: Record<string, string> = {
   "settings.plugins.remoteSync.enabled": "已启用",
   "settings.plugins.remoteSync.disabled": "已停用",
   "settings.plugins.remoteSync.progress": "已同步 {count}/{total}",
-  "settings.plugins.remoteSync.action": "同步启停状态",
+  "settings.plugins.remoteSync.action": "同步扩展插件与启停状态",
   "settings.plugins.remoteSync.title": "同步 Plugins 到远端目标",
   "settings.mcp.remoteContext": "当前远端工作区：{target}",
   "settings.mcp.plugin.active": "插件内置",

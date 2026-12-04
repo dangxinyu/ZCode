@@ -1,6 +1,7 @@
 export type PluginSyncImportStatus = "synced" | "skipped" | "failed";
-export type PluginSyncComponentType = "skills" | "commands" | "hooks" | "mcp";
+export type PluginSyncComponentType = "skills" | "commands" | "hooks" | "mcp" | "tools" | "ui";
 
+/** 区块 4：同步对象为扩展插件；pluginId = `<name>@extension`，directoryName = extensions/ 下的目录名。 */
 export interface PluginSyncCandidate {
   id: string;
   name: string;
@@ -10,8 +11,8 @@ export interface PluginSyncCandidate {
   version?: string;
   path: string;
   sizeBytes: number;
+  /** 本机启停态（扩展插件缺省停用）。 */
   enabled: boolean;
-  enabledOverride?: boolean;
   componentTypes: PluginSyncComponentType[];
 }
 
@@ -25,7 +26,7 @@ export interface PluginSyncRemoteStatus {
   directoryName: string;
   exists: boolean;
   path?: string;
-  reason?: "samePluginId" | "targetExists";
+  reason?: "targetExists";
 }
 
 export interface PluginSyncRemoteStatusResult {
@@ -42,19 +43,6 @@ export interface PluginSyncArchiveExportResult {
     directoryName: string;
     enabled?: boolean;
   }>;
-}
-
-export interface PluginSyncMarketplaceSourceArchiveExportResult {
-  archive: Uint8Array;
-  archiveBytes: number;
-  marketplaceId: string;
-  pluginNames: string[];
-}
-
-export interface PluginSyncMarketplaceSourceImportResult {
-  marketplaceId: string;
-  path: string;
-  status: Exclude<PluginSyncImportStatus, "failed">;
 }
 
 export interface PluginSyncImportResultItem {

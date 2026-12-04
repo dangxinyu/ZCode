@@ -30,6 +30,9 @@ export const EXTENSION_SESSION_PANEL_LOCATIONS = [
   "session-left-rail",
   "session-right-rail",
   "composer-strip",
+  // 悬浮窗槽位在会话里同样归会话层管（用户反馈：会话里的悬浮便签不能和新建任务页共用一个开关）。
+  // 新建任务页那一侧不在此列的行为之内：仍只看全局开关（悬浮层自己按视图选层）。
+  "floating",
 ] as const satisfies readonly ExtensionPanelMountPointId[];
 
 export function extensionPanelSessionKey(

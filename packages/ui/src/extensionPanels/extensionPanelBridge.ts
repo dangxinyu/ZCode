@@ -1,4 +1,5 @@
 import { logger } from "@/logger.js";
+import { ExtensionFloatingUnmountedError } from "@/extensionPanels/extensionFloatingInstanceStore.js";
 import {
   PLUGIN_PANEL_LOAD_TIMEOUT_MS,
   PLUGIN_PANEL_MAX_INFLIGHT_REQUESTS,
@@ -8,6 +9,11 @@ import {
   PLUGIN_PANEL_REQUEST_TIMEOUT_MS,
   pluginPanelPluginDataGetParamsSchema,
   pluginPanelPluginDataSetParamsSchema,
+  pluginPanelFloatingCloseParamsSchema,
+  pluginPanelFloatingMoveParamsSchema,
+  pluginPanelFloatingFocusParamsSchema,
+  pluginPanelFloatingOpenParamsSchema,
+  pluginPanelFloatingResizeParamsSchema,
   pluginPanelOpenExternalParamsSchema,
   pluginPanelReadyFrameSchema,
   pluginPanelRequestFrameSchema,
@@ -15,6 +21,7 @@ import {
   pluginPanelToolInvokeParamsSchema,
   type ExtensionUiPermission,
   type PluginPanelErrorCode,
+  type PluginPanelFloatingOpenParams,
   type PluginPanelRequestFrame,
   type PluginPanelThemeSnapshot,
 } from "@zcode/shared";
@@ -38,6 +45,18 @@ interface ExtensionPanelBridgeRequestHandlers {
   openExternal(url: string): void;
   closePanel(): void;
   resizePanel?(width: number): void;
+  /** 无边框悬浮实例（spec 第 21 条）：只能作用于本插件已挂载的 bare 悬浮部件。 */
+  floatingOpen?(params: PluginPanelFloatingOpenParams): Promise<{ id: string }>;
+  floatingClose?(id: string): Promise<void>;
+  floatingMove?(id: string, deltaX: number, deltaY: number): Promise<void>;
+  floatingResize?(
+    id: string,
+    deltaWidth: number,
+    deltaHeight: number,
+    anchor: "se" | "sw" | "ne" | "nw",
+  ): Promise<void>;
+  /** 置顶：把实例移到同部件堆叠的最上层（面板内的事件传不到宿主文档，只能走桥）。 */
+  floatingFocus?(id: string): Promise<void>;
 }
 
 interface ExtensionPanelBridgeOptions {
@@ -50,6 +69,8 @@ interface ExtensionPanelBridgeOptions {
     workingDirectory?: string;
     sessionId?: string;
   };
+  /** 无边框悬浮实例文档专有：随 host-info 下发，面板据此区分自己这个实例。 */
+  instanceId?: string;
   theme: "light" | "dark";
   themeSnapshot: PluginPanelThemeSnapshot;
   locale: string;
@@ -169,7 +190,14 @@ export class ExtensionPanelBridge {
       this.send({ kind: "response", id: frame.id, ok: true, result });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      respondError(message === "panel request timed out" ? "timeout" : "internal", message);
+      respondError(
+        message === "panel request timed out"
+          ? "timeout"
+          : error instanceof ExtensionPanelBridgeError
+            ? error.code
+            : "internal",
+        message,
+      );
     } finally {
       if (timeoutTimer !== null) clearTimeout(timeoutTimer);
       this.inflightFromPanel -= 1;
@@ -209,6 +237,46 @@ export class ExtensionPanelBridge {
         handlers.resizePanel?.(params.width);
         return { ok: true };
       }
+      case PLUGIN_PANEL_METHODS.floatingOpen: {
+        const params = pluginPanelFloatingOpenParamsSchema.parse(frame.params);
+        if (!handlers.floatingOpen) throw new Error("floating instances not available");
+        try {
+          return await handlers.floatingOpen(params);
+        } catch (error) {
+          // 目标部件没挂载是可预期的用户态情况（开关关着），回专门错误码让面板给出明确提示。
+          if (error instanceof ExtensionFloatingUnmountedError) {
+            throw new ExtensionPanelBridgeError(
+              "not-mounted",
+              "floating panel is switched off or not available on the current view",
+            );
+          }
+          throw error;
+        }
+      }
+      case PLUGIN_PANEL_METHODS.floatingClose: {
+        const params = pluginPanelFloatingCloseParamsSchema.parse(frame.params);
+        if (!handlers.floatingClose) throw new Error("floating instances not available");
+        await handlers.floatingClose(params.id);
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.floatingMove: {
+        const params = pluginPanelFloatingMoveParamsSchema.parse(frame.params);
+        if (!handlers.floatingMove) throw new Error("floating instances not available");
+        await handlers.floatingMove(params.id, params.dx, params.dy);
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.floatingResize: {
+        const params = pluginPanelFloatingResizeParamsSchema.parse(frame.params);
+        if (!handlers.floatingResize) throw new Error("floating instances not available");
+        await handlers.floatingResize(params.id, params.dw, params.dh, params.anchor ?? "se");
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.floatingFocus: {
+        const params = pluginPanelFloatingFocusParamsSchema.parse(frame.params);
+        if (!handlers.floatingFocus) throw new Error("floating instances not available");
+        await handlers.floatingFocus(params.id);
+        return { ok: true };
+      }
       case PLUGIN_PANEL_METHODS.openExternal: {
         const params = pluginPanelOpenExternalParamsSchema.parse(frame.params);
         // 仅 http/https：file:/javascript: 等一律拒绝（U3-11）。
@@ -231,6 +299,7 @@ export class ExtensionPanelBridge {
       capabilities: [...this.options.capabilities],
       theme: this.options.theme,
       locale: this.options.locale,
+      ...(this.options.instanceId !== undefined ? { instanceId: this.options.instanceId } : {}),
       context: this.options.capabilities.includes("workspace-context")
         ? Object.fromEntries(
             Object.entries(this.options.context).filter(([, value]) => value !== undefined),
@@ -265,6 +334,17 @@ export class ExtensionPanelBridge {
     } catch {
       // port 可能已随 iframe 销毁；静默即可。
     }
+  }
+}
+
+/** 宿主侧主动给出的带错误码的失败（区别于笼统的 internal）。 */
+export class ExtensionPanelBridgeError extends Error {
+  constructor(
+    public readonly code: PluginPanelErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ExtensionPanelBridgeError";
   }
 }
 

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import type { ZCodeInstalledPluginSummary } from "@zcode/shared";
-import type { IZCodeAgentService } from "@zcode/services";
+import type {
+  PluginSyncCandidate,
+  PluginSyncRemoteStatus,
+  ZCodeInstalledPluginSummary,
+} from "@zcode/shared";
+import type { IPluginSyncService, IZCodeAgentService } from "@zcode/services";
 import type { RemoteTarget } from "@zcode/shared";
 import { formatRemoteSkillSyncTarget } from "@/settings/RemoteSkillSyncDialog.js";
 import { Button } from "@/components/ui/button.js";
@@ -9,12 +13,13 @@ import { PluginAvatar } from "@/settings/PluginAvatar.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 /**
- * 远程插件同步对话框（区块 1 收窄形态）。
+ * 远程插件同步对话框（区块 4 形态，spec bootstrap/specs/plugin-lifecycle.md L16–L18）。
  *
- * 市场订阅下线后，旧对话框按「市场目录 → 导出归档 → 远端安装」同步的整条管线失去了
- * 数据来源（overview 不再携带 marketplaces，install/addMarketplace 协议已删）。本区块
- * 只保留 UI 入口并改为「启停状态同步」：把本地已安装插件的启用态镜像到远端 Host，
- * 内容级同步（扩展插件）由区块 4 的 spec 定义后接入。
+ * 同步对象与顺序：
+ *   1. 扩展插件**内容**：本机 `extensions/` → 归档 → 远端 `extensions/`（远端已存在的跳过）；
+ *   2. **启停态**：本地全部已安装插件的启用态镜像到远端（经远端 plugins/setEnabled，
+ *      远端的工具热应用在同一入口生效）。
+ * 市场源镜像管线随市场下线删除。
  */
 
 type RemotePluginSyncAgentService = Pick<
@@ -25,9 +30,8 @@ type RemotePluginSyncAgentService = Pick<
 interface RemotePluginSyncDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 区块 4 接入内容同步时复用；区块 1 只同步启停态，暂不消费。 */
-  localPluginSyncService: unknown;
-  remotePluginSyncService: unknown;
+  localPluginSyncService?: IPluginSyncService | null;
+  remotePluginSyncService?: IPluginSyncService | null;
   localZCodeAgentService?: RemotePluginSyncAgentService | null;
   remoteZCodeAgentService?: RemotePluginSyncAgentService | null;
   remoteTarget: RemoteTarget;
@@ -40,10 +44,12 @@ interface RemotePluginSyncDialogProps {
 export function RemotePluginSyncDialog(props: RemotePluginSyncDialogProps) {
   const { intl } = useZCodeIntl();
   const {
+    localPluginSyncService,
     localZCodeAgentService,
     onOpenChange,
     onSynced,
     open,
+    remotePluginSyncService,
     remoteTarget,
     remoteZCodeAgentService,
   } = props;
@@ -52,6 +58,7 @@ export function RemotePluginSyncDialog(props: RemotePluginSyncDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [done, setDone] = useState(0);
+  const [extensionCandidates, setExtensionCandidates] = useState<PluginSyncCandidate[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -66,6 +73,11 @@ export function RemotePluginSyncDialog(props: RemotePluginSyncDialogProps) {
           ...(props.workspaceIdentity ? { workspaceIdentity: props.workspaceIdentity } : {}),
         });
         if (!cancelled) setPlugins(overview?.installedPlugins ?? []);
+        // 区块 4：扩展插件内容候选来自本机 extensions/ 目录（plugin-sync 服务）。
+        const candidates = localPluginSyncService
+          ? (await localPluginSyncService.listLocalUserPluginCandidates()).candidates
+          : [];
+        if (!cancelled) setExtensionCandidates(candidates);
       } catch (cause) {
         if (!cancelled) {
           setError(cause instanceof Error ? cause.message : String(cause));
@@ -77,7 +89,13 @@ export function RemotePluginSyncDialog(props: RemotePluginSyncDialogProps) {
     return () => {
       cancelled = true;
     };
-  }, [localZCodeAgentService, open, props.workspaceIdentity, props.workspacePath]);
+  }, [
+    localPluginSyncService,
+    localZCodeAgentService,
+    open,
+    props.workspaceIdentity,
+    props.workspacePath,
+  ]);
 
   const syncEnabledStates = useCallback(async () => {
     if (!remoteZCodeAgentService) return;
@@ -93,6 +111,30 @@ export function RemotePluginSyncDialog(props: RemotePluginSyncDialogProps) {
         (remoteOverview?.installedPlugins ?? []).map((plugin) => [plugin.id, plugin.enabled]),
       );
       let completed = 0;
+      // 区块 4 L16：扩展插件内容同步——远端没有的才搬，已存在的跳过（升级走远端自己的 upgrade）。
+      const extensionPlugins = extensionCandidates.filter((candidate) =>
+        plugins.some((plugin) => plugin.id === candidate.pluginId),
+      );
+      if (localPluginSyncService && remotePluginSyncService && extensionPlugins.length > 0) {
+        const remote = await remotePluginSyncService.listRemoteUserPluginStatuses({
+          plugins: extensionPlugins.map((candidate) => ({
+            pluginId: candidate.pluginId,
+            directoryName: candidate.directoryName,
+          })),
+        });
+        const missing = new Set(
+          remote.statuses
+            .filter((status: PluginSyncRemoteStatus) => !status.exists)
+            .map((status) => status.pluginId),
+        );
+        const toSync = extensionPlugins.filter((candidate) => missing.has(candidate.pluginId));
+        if (toSync.length > 0) {
+          const exported = await localPluginSyncService.exportPluginsArchive({
+            pluginIds: toSync.map((candidate) => candidate.id),
+          });
+          await remotePluginSyncService.importPluginsArchive({ archive: exported.archive });
+        }
+      }
       for (const plugin of plugins) {
         // 只镜像本地显式状态；远端已有同名状态且一致时跳过，避免无意义写入。
         if (remoteEnabledById.get(plugin.id) === plugin.enabled) {
@@ -115,13 +157,25 @@ export function RemotePluginSyncDialog(props: RemotePluginSyncDialogProps) {
     } finally {
       setRunning(false);
     }
-  }, [intl, onSynced, plugins, props.workspaceIdentity, props.workspacePath, remoteZCodeAgentService]);
+  }, [
+    extensionCandidates,
+    intl,
+    localPluginSyncService,
+    onSynced,
+    plugins,
+    props.workspaceIdentity,
+    props.workspacePath,
+    remotePluginSyncService,
+    remoteZCodeAgentService,
+  ]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl" data-testid="plugin-remote-sync-dialog">
         <DialogHeader>
-          <DialogTitle>{intl.formatMessage({ id: "settings.plugins.remoteSync.title" })}</DialogTitle>
+          <DialogTitle>
+            {intl.formatMessage({ id: "settings.plugins.remoteSync.title" })}
+          </DialogTitle>
         </DialogHeader>
         <p className="text-ui-sm text-foreground-subtle">
           {intl.formatMessage(

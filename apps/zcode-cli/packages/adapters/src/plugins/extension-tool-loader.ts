@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -31,9 +33,14 @@ export interface ExtensionToolRuntime {
   diagnostics: PluginDiagnostic[];
 }
 
+/** 区块 4：单个插件 entry `import()` 的加载预算（放弃式，L9 / L10）。 */
+export const EXTENSION_TOOL_IMPORT_TIMEOUT_MS = 5_000;
+
 export interface LoadExtensionToolRuntimeInput {
   plugins: readonly PluginMetadata[];
   logger?: Logger;
+  /** 测试注入用；缺省 EXTENSION_TOOL_IMPORT_TIMEOUT_MS。 */
+  importTimeoutMs?: number;
 }
 
 /**
@@ -64,11 +71,16 @@ export async function loadExtensionToolRuntime(
 
     let loadedModule: unknown;
     try {
-      loadedModule = await import(pathToFileURL(join(plugin.rootPath, declaration.entry)).href);
+      loadedModule = await importExtensionToolModule(
+        join(plugin.rootPath, declaration.entry),
+        input.importTimeoutMs ?? EXTENSION_TOOL_IMPORT_TIMEOUT_MS,
+      );
     } catch (error) {
       pushPluginDiagnostic(
         diagnostics,
-        "plugin_tools_runtime_unavailable",
+        error instanceof Error && error.message.includes("import timed out")
+          ? "plugin_tools_runtime_timeout"
+          : "plugin_tools_runtime_unavailable",
         plugin,
         declaration.entry,
         `Failed to import extension tools entry: ${
@@ -139,6 +151,33 @@ export async function loadExtensionToolRuntime(
     descriptors,
     diagnostics,
   };
+}
+
+/**
+ * 区块 4 L7：URL 带 entry 内容的 sha-256 作 cache-busting。Node 按 URL 缓存 ESM 模块，
+ * 同目录换内容后裸 URL 会一直命中旧实例；entry 变了 hash 变 → 新 URL → 新实例，
+ * 内容不变则复用。已知边界：entry 相对 import 的同插件依赖文件不参与 hash，仍走缓存。
+ * 区块 4 L9：import 加放弃式超时——只能放弃迟迟不 resolve 的加载（顶层 await 挂起），
+ * 模块顶层同步死循环会占住事件循环，进程内无法防护（L10，如实标注）。
+ */
+async function importExtensionToolModule(entryPath: string, timeoutMs: number): Promise<unknown> {
+  const digest = createHash("sha256").update(await readFile(entryPath)).digest("hex");
+  const url = new URL(pathToFileURL(entryPath).href);
+  url.searchParams.set("v", digest.slice(0, 16));
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      import(url.href),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Extension tools entry import timed out after ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 interface AcceptedExtensionTool {

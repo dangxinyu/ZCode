@@ -88,12 +88,18 @@ export {
   installExtensionPluginRoot,
   listExtensionPluginRoots,
   removeExtensionPluginRoot,
+  upgradeExtensionPluginRoot,
 } from "./extension-plugins.js";
 
 export {
+  EXTENSION_TOOL_IMPORT_TIMEOUT_MS,
   loadExtensionToolRuntime,
   type ExtensionToolRuntime,
 } from "./extension-tool-loader.js";
+export {
+  listLegacyMarketplaceLeftovers,
+  pruneLegacyMarketplaceLeftovers,
+} from "./legacy-marketplace-leftovers.js";
 
 
 const ZCODE_MANIFEST_PATH = join(".zcode-plugin", "plugin.json");

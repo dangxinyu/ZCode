@@ -11,13 +11,19 @@ import type {
 // 区块 3：location 改按挂载点注册表裁决（U3-4）——清单校验只判 id 合法性，
 // 词表 / 槽位可用性裁决仍在挂载运行时阶段，职责不合并。
 import {
+  EXTENSION_PANEL_APPEARANCE_MOUNT_POINTS,
   EXTENSION_PANEL_LAYOUT_MOUNT_POINTS,
+  isExtensionPanelAppearance,
   isExtensionPanelLayout,
   isExtensionPanelMountPointId,
   isExtensionPanelScope,
   resolvePanelAssetMime,
 } from "@zcode/shared";
-import type { ExtensionPanelLayout, ExtensionPanelScope } from "@zcode/shared";
+import type {
+  ExtensionPanelAppearance,
+  ExtensionPanelLayout,
+  ExtensionPanelScope,
+} from "@zcode/shared";
 import { isRecord, resolveInside } from "./helpers.js";
 
 // 段级结构用 Zod、条目级校验手工做：spec 要求「条目非法只丢该条目」（P5），
@@ -241,6 +247,15 @@ function parsePanelDeclaration(
   ) {
     return undefined;
   }
+  // 外观：仅悬浮窗槽位适用；词表外或声明在别的槽位 → 拒载该条目。
+  if (
+    record.appearance !== undefined &&
+    (!(EXTENSION_PANEL_APPEARANCE_MOUNT_POINTS as readonly string[]).includes(record.location) ||
+      typeof record.appearance !== "string" ||
+      !isExtensionPanelAppearance(record.appearance))
+  ) {
+    return undefined;
+  }
   // 图标 id：只校验 kebab 形态（区块 3 图标入口槽位）；词表外 id 由 UI 投影回退，不拒载。
   if (record.icon !== undefined && (typeof record.icon !== "string" || !ICON_ID_PATTERN.test(record.icon))) {
     return undefined;
@@ -253,6 +268,9 @@ function parsePanelDeclaration(
     ...(record.icon !== undefined ? { icon: record.icon } : {}),
     ...(record.scope !== undefined ? { scope: record.scope as ExtensionPanelScope } : {}),
     ...(record.layout !== undefined ? { layout: record.layout as ExtensionPanelLayout } : {}),
+    ...(record.appearance !== undefined
+      ? { appearance: record.appearance as ExtensionPanelAppearance }
+      : {}),
     ...(record.titleI18n ? { titleI18n: { ...(record.titleI18n as Record<string, string>) } } : {}),
     ...(record.permissions ? { permissions: [...(record.permissions as string[])] } : {}),
   };

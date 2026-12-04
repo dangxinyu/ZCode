@@ -31,6 +31,8 @@ const HIGHLIGHTS: Record<string, Rect> = {
   "settings-section": { top: "52%", left: "38%", width: "52%", height: "34%" },
   // 侧栏靠上一行（上方有分隔线）。
   "settings-nav-item": { top: "70%", left: "6%", width: "22%", height: "12%" },
+  // 主区中部偏左的一张小窗（新建任务页与会话页都有，可在页面上拖动）。
+  floating: { top: "18%", left: "46%", width: "22%", height: "32%" },
   // 侧栏最上 / 最下的小方块。
   "sidebar-top-action": { top: "7%", left: "10%", width: "14%", height: "12%" },
   "sidebar-bottom-action": { bottom: "7%", left: "6%", width: "22%", height: "14%" },

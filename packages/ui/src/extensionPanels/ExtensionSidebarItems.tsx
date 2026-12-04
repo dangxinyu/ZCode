@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { type ExtensionUiPermission } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
+import { ScrollFadeViewport } from "@/components/ui/scroll-fade-viewport.js";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useExtensionPanelHydration } from "@/hooks/useExtensionPanelHydration.js";
@@ -155,13 +156,15 @@ export function ExtensionSidebarItems({
 
   return (
     <div className="flex flex-col" data-testid="extension-sidebar-items">
-      <div
+      <ScrollFadeViewport
         ref={contentRef}
         className={cn(
-          "flex flex-col gap-1",
+          "flex-col gap-1",
           visibleHeightPx !== null && "max-h-[max(240px,60vh)] overflow-y-auto pr-0.5",
         )}
-        style={visibleHeightPx !== null ? { height: visibleHeightPx } : undefined}
+        style={
+          visibleHeightPx !== null ? { flex: "0 0 auto", height: visibleHeightPx } : undefined
+        }
       >
         {children}
         {items.map((item) => {
@@ -204,8 +207,8 @@ export function ExtensionSidebarItems({
             </Button>
           );
         })}
-      </div>
-      {/* 细线：视觉 1px，上下留 4px 命中带；拖动 = 调整上方导航区的可见高度。 */}
+      </ScrollFadeViewport>
+      {/* 把手：视线只是右侧一小段（通栏细线看着像区块分割线），命中区横贯整行、上下各留 ~7px；拖动 = 调整上方导航区的可见高度。 */}
       <div
         role="separator"
         aria-orientation="horizontal"
@@ -218,11 +221,11 @@ export function ExtensionSidebarItems({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onKeyDown={handleKeyDown}
-        className="group flex h-2 cursor-row-resize items-center"
+        className="-my-1 group flex h-4 cursor-row-resize items-center justify-end"
       >
         <div
           className={cn(
-            "h-px w-full bg-border/50 transition-colors",
+            "mr-2 h-px w-8 rounded-full bg-border/50 transition-colors",
             "group-hover:bg-border group-focus-visible:bg-border",
             isDragging && "bg-selected",
           )}

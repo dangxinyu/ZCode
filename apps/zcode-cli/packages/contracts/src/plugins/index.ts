@@ -5,6 +5,7 @@ import type { SkillRoot } from "../skills/index.js";
 import type { ExecutionContext, TraceContext } from "../tracing/tracer.js";
 // 区块 3：挂载点 id 真源在 shared（UI 只能依赖 shared；contracts → shared 为既有依赖方向）。
 import type {
+  ExtensionPanelAppearance,
   ExtensionPanelLayout,
   ExtensionPanelMountPointId,
   ExtensionPanelScope,
@@ -75,6 +76,8 @@ export type PluginDiagnosticCode =
   // 区块 2：进程内工具运行时阶段（spec core/specs/plugin-in-process-tools.md），全部 warning。
   | "plugin_tools_runtime_unavailable"
   | "plugin_tools_runtime_invalid"
+  // 区块 4：entry import 超过加载预算仍未 resolve（放弃式超时，spec plugin-lifecycle L9）。
+  | "plugin_tools_runtime_timeout"
   | "plugin_tools_permission_unknown"
   | "plugin_tools_timeout_clamped"
   | "plugin_tools_name_conflict";
@@ -210,6 +213,8 @@ export interface PluginUiPanelDeclaration {
   scope?: ExtensionPanelScope;
   /** 排布（词表 EXTENSION_PANEL_LAYOUTS）：stack 可并排（缺省）/ exclusive 必须独占该槽位。 */
   layout?: ExtensionPanelLayout;
+  /** 悬浮窗外观（词表 EXTENSION_PANEL_APPEARANCES）：window 带宿主外壳（缺省）/ bare 无边框多实例。 */
+  appearance?: ExtensionPanelAppearance;
   /**
    * 图标入口槽位（sidebar-item / header-action）的宿主内置图标 id（shared
    * EXTENSION_PANEL_ICONS）；只校验格式，词表外 id 由 UI 投影回退，不拒载面板。

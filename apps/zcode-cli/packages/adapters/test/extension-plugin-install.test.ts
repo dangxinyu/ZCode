@@ -1,12 +1,15 @@
 // 扩展插件本地导入安装单测（node:test，`npx tsx --test` 直跑）。
 // 对应 spec plugin-manifest-extensions.md G 节（P28 / P29 / P30）。
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { discoverNodePluginsSync } from "../src/plugins/index.js";
-import { installExtensionPluginRoot } from "../src/plugins/extension-plugins.js";
+import {
+  installExtensionPluginRoot,
+  upgradeExtensionPluginRoot,
+} from "../src/plugins/extension-plugins.js";
 import { createTempStorageRoot, type TempStorageRoot } from "./plugin-test-fixtures.js";
 
 const TOOL_MODULE = `export const tools = {\n  greet: { async execute() { return { hi: 1 }; } },\n};\n`;
@@ -135,6 +138,46 @@ test("拒绝：源目录不存在", async () => {
       /does not exist/,
     );
   } finally {
+    storageRoot.cleanup();
+  }
+});
+
+// ── 区块 4：目录升级 = 原子替换（spec bootstrap/specs/plugin-lifecycle.md L6）──
+
+test("升级：同目录内容被新版本原子替换；清单 name 不符即拒绝且原目录不变", async () => {
+  const storageRoot: TempStorageRoot = createTempStorageRoot("upgrade");
+  const first = createSourceDir("upgrade-v1", "demo-tools");
+  try {
+    await installExtensionPluginRoot({ sourcePath: first.path, storageRoot: storageRoot.path, name: "demo-tools" });
+    const installedPath = join(storageRoot.path, "extensions", "demo-tools");
+    assert.equal(readFileSync(join(installedPath, "tools.mjs"), "utf8"), TOOL_MODULE);
+    const second = createSourceDir("upgrade-v2", "demo-tools");
+    try {
+      writeFileSync(join(second.path, "tools.mjs"), TOOL_MODULE.replace("hi: 1", "hi: 2"));
+      const upgraded = await upgradeExtensionPluginRoot({
+        sourcePath: second.path,
+        storageRoot: storageRoot.path,
+        name: "demo-tools",
+      });
+      assert.equal(upgraded.rootPath, installedPath);
+      assert.equal(readFileSync(join(installedPath, "tools.mjs"), "utf8"), TOOL_MODULE.replace("hi: 1", "hi: 2"));
+      // 升级不留临时目录 / 旧目录残骸。
+      assert.deepEqual(readdirSync(join(storageRoot.path, "extensions")), ["demo-tools"]);
+    } finally {
+      second.cleanup();
+    }
+    const other = createSourceDir("upgrade-other", "other-tools");
+    try {
+      await assert.rejects(
+        upgradeExtensionPluginRoot({ sourcePath: other.path, storageRoot: storageRoot.path, name: "other-tools" }),
+        /not installed/,
+      );
+      assert.equal(readFileSync(join(installedPath, "tools.mjs"), "utf8"), TOOL_MODULE.replace("hi: 1", "hi: 2"));
+    } finally {
+      other.cleanup();
+    }
+  } finally {
+    first.cleanup();
     storageRoot.cleanup();
   }
 });

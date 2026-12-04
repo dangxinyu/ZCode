@@ -54,6 +54,7 @@ export function ExtensionComposerStrip({
           workspacePath={workspacePath}
           workspaceIdentity={workspaceIdentity}
           pluginService={pluginService}
+          floatingSessionId={sessionId}
         />
       ))}
     </>

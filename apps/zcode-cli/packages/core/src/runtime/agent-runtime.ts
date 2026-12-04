@@ -128,6 +128,11 @@ import { projectPersistentAgentMemoryTools } from "../subagent/persistent-memory
 import { RuntimeTelemetryFacade } from "../telemetry/runtime-telemetry.js";
 import type { WorkspaceHookRuntimeAdmissionPort } from "../hooks/workspace-hook-runtime-admission.js";
 import { disposeNodeReplSession } from "../tool/handlers/node-repl.js";
+import {
+  reconcileExtensionTools,
+  type ReconcileExtensionToolsResult,
+} from "../tool/extension-tools.js";
+import type { ExtensionToolPort } from "@zcode/contracts";
 import { cloneModelSelection } from "./model-selection.js";
 
 // oxlint-disable typescript-eslint/no-unsafe-declaration-merging
@@ -315,6 +320,24 @@ export class AgentRuntime {
     runtime.startMcpStartup(this.rootTraceContext);
   }
 
+  /**
+   * 区块 4 热应用（spec bootstrap/specs/plugin-lifecycle.md L1 / L3）：以给定 Port 为目标集
+   * 重建本会话注册表里的扩展工具。port 缺席 = 目标集为空（全部注销）。注册层仍是
+   * reconcileExtensionTools（唯一写入口）；进行中的工具调用持有旧 handler 闭包，不受影响。
+   */
+  reconcileExtensionTools(port?: ExtensionToolPort): ReconcileExtensionToolsResult {
+    const runtime = this as unknown as AgentRuntimeInternal;
+    const result = reconcileExtensionTools(runtime.registry, port ?? EMPTY_EXTENSION_TOOL_PORT, {
+      allowedTools: runtime.config.toolAllowlist,
+      disallowedTools: runtime.config.toolDisallowlist,
+    });
+    // 修复依据（区块 4 冒烟实证）：getTools 有会话级 cachedTools 快照，只改注册表不失效缓存，
+    // 模型请求里的工具面会停在旧集合（热停用 / 卸载后模型仍看得到 ext__ 工具）。与 MCP 重连
+    // （methods/mcp.ts）和内嵌搜索分支改注册表后的做法一致：改完即失效缓存。
+    runtime.invalidateToolCache();
+    return result;
+  }
+
   async closeBrowserSession(): Promise<void> {
     this.beginShutdown();
     disposeNodeReplSession(this.sessionId);
@@ -346,6 +369,8 @@ export interface AgentRuntime {
   lastPermissionGrantId?: string;
   beginShutdown(): void;
   closeBrowserSession(): Promise<void>;
+  /** 区块 4：扩展工具热应用的受控入口（见实现处注释）。 */
+  reconcileExtensionTools(port?: ExtensionToolPort): ReconcileExtensionToolsResult;
   updateConfig(
     patch: Pick<AgentRuntimeConfig, "mode" | "planEnabled" | "language" | "outputStyle">,
   ): void;
@@ -673,3 +698,11 @@ export interface AgentRuntime {
 }
 
 installAgentRuntimeMethods(AgentRuntime);
+
+/** 目标集为空的 Port：热应用把全部扩展工具注销时使用（ExtensionToolPort 的 listTools 为冻结视图）。 */
+const EMPTY_EXTENSION_TOOL_PORT: ExtensionToolPort = {
+  listTools: () => [],
+  invoke: async () => {
+    throw new Error("Extension tools are not loaded");
+  },
+};

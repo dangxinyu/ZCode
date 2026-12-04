@@ -121,6 +121,7 @@ import type {
   ZCodeAgentSkillReferenceCatalogParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
   ZCodeAgentInstallPluginParams,
+  ZCodeAgentUpgradePluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
   ZCodeAgentSetPluginEnabledParams,
   ZCodeAgentSetAutomationEnabledParams,
@@ -687,6 +688,8 @@ export interface IZCodeAgentService {
   ): Promise<ZCodeAgentLocalRuntimeChildProcesses[]>;
   uninstallPlugin(params: ZCodeAgentUninstallPluginParams): Promise<ZCodePluginsUninstallResult>;
   installPlugin(params: ZCodeAgentInstallPluginParams): Promise<ZCodePluginsInstallResult>;
+  /** 区块 4：扩展插件目录升级（原子替换，保留启停态与 dataPath）。 */
+  upgradePlugin(params: ZCodeAgentUpgradePluginParams): Promise<ZCodePluginsInstallResult>;
   restoreBuiltinPlugin(
     params: ZCodeAgentRestoreBuiltinPluginParams,
   ): Promise<ZCodePluginsRestoreBuiltinResult>;

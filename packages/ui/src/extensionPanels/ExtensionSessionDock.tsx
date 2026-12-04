@@ -54,11 +54,13 @@ function useAllExtensionSwitchPanels(): ExtensionSwitchPanel[] {
   );
 }
 
-function useSessionDockPlugins() {
+function useSessionDockPlugins(sessionId: string | null) {
   const left = useExtensionPanels("session-left-rail");
   const right = useExtensionPanels("session-right-rail");
   const strip = useExtensionPanels("composer-strip");
-  return [...left, ...right, ...strip];
+  // 悬浮部件在会话里归会话层管；新建任务页没有会话层（那里只看全局开关），不进这里的管辖。
+  const floating = sessionId !== null ? useExtensionPanels("floating") : [];
+  return [...left, ...right, ...strip, ...floating];
 }
 
 interface DockPart {
@@ -86,7 +88,7 @@ export function ExtensionSessionDock({
 }) {
   const { intl } = useZCodeIntl();
   useExtensionPanelHydration({ workspacePath, workspaceIdentity });
-  const panels = useSessionDockPlugins();
+  const panels = useSessionDockPlugins(sessionId);
   const allSwitchPanels = useAllExtensionSwitchPanels();
   const targetServiceResolution = useWorkspaceServicesResolution(
     workspacePath,

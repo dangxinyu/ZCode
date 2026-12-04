@@ -6,8 +6,6 @@ const REQUIRED_SERVER_BUNDLE_MARKERS = [
   "mcp-sync",
   "plugin-sync",
   "__zcode_rpc_nested_uint8array_v1",
-  "exportMarketplaceSourceArchive",
-  "importMarketplaceSourceArchive",
 ];
 
 export type ServerBundleDeployDecision =

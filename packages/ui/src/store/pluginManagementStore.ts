@@ -65,6 +65,15 @@ export interface PluginManagementState {
     sourcePath: string,
     pluginService: IPluginManagementService,
   ) => Promise<ZCodePluginsInstallResult | null>;
+  /**
+   * 区块 4：扩展插件目录升级（用新源目录原子替换已安装内容；保留启停态与 dataPath）。
+   * 返回值语义同 installPlugin。
+   */
+  upgradePlugin: (
+    pluginId: string,
+    sourcePath: string,
+    pluginService: IPluginManagementService,
+  ) => Promise<ZCodePluginsInstallResult | null>;
   restoreBuiltin: (pluginId: string, pluginService: IPluginManagementService) => Promise<void>;
   configurePlugin: (
     pluginId: string,
@@ -188,6 +197,24 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
       async (workspace) => {
         result = await pluginService.installPlugin({
           ...workspace,
+          sourcePath,
+        });
+      },
+    );
+    return ok ? result : null;
+  },
+
+  async upgradePlugin(pluginId, sourcePath, pluginService) {
+    let result: ZCodePluginsInstallResult | null = null;
+    const ok = await runWorkspaceOperation(
+      set,
+      get,
+      pluginService,
+      `plugin:upgrade:${pluginId}`,
+      async (workspace) => {
+        result = await pluginService.upgradePlugin({
+          ...workspace,
+          pluginId,
           sourcePath,
         });
       },

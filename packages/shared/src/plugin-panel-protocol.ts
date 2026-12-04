@@ -30,6 +30,9 @@ export const EXTENSION_PANEL_MOUNT_POINT_IDS = [
   // 问候语下方与「编排任务」标识同排的胶囊；输入框下方与快捷入口同排的芯片。
   "draft-capsule",
   "draft-shortcut",
+  // 悬浮窗：叠在界面之上、可拖动可拉伸的小窗（位置不占布局）；新建任务页与会话页共用，
+  // 由 scope 决定出现在哪边（draft 全局一份 / session 会话级一份）。
+  "floating",
 ] as const;
 export type ExtensionPanelMountPointId = (typeof EXTENSION_PANEL_MOUNT_POINT_IDS)[number];
 
@@ -38,7 +41,7 @@ export interface ExtensionPanelMountPoint {
   /** 承载端：desktop=桌面 app；web-mobile=Web / 手机 Web。 */
   surfaces: readonly ("desktop" | "web-mobile")[];
   /** 容器形态：tab=Side Pane 标签；detail=设置详情卡；page=主导航全页面板；strip=条带；action=图标动作按钮（点击开插件页）；rail=留白常驻挂件轨。 */
-  lifecycle: "tab" | "detail" | "page" | "strip" | "action" | "rail";
+  lifecycle: "tab" | "detail" | "page" | "strip" | "action" | "rail" | "floating";
 }
 
 export const EXTENSION_PANEL_MOUNT_POINTS: readonly ExtensionPanelMountPoint[] = [
@@ -75,6 +78,7 @@ export const EXTENSION_PANEL_MOUNT_POINTS: readonly ExtensionPanelMountPoint[] =
   { id: "top-bar-strip", surfaces: ["desktop"], lifecycle: "strip" },
   { id: "draft-capsule", surfaces: ["desktop", "web-mobile"], lifecycle: "strip" },
   { id: "draft-shortcut", surfaces: ["desktop", "web-mobile"], lifecycle: "strip" },
+  { id: "floating", surfaces: ["desktop", "web-mobile"], lifecycle: "floating" },
 ];
 
 export function isExtensionPanelMountPointId(value: string): value is ExtensionPanelMountPointId {
@@ -156,7 +160,34 @@ export const EXTENSION_PANEL_LAYOUT_MOUNT_POINTS = [
   "session-left-rail",
   "session-right-rail",
 ] as const satisfies readonly ExtensionPanelMountPointId[];
+/**
+ * 新建任务页与会话页共用的悬浮窗槽位：scope 在这里才有实际意义（其他槽位靠各自的宿主只在
+ * 对应页面渲染来区分）。draft = 只在新建任务页（全局一份，按工作区）；session = 只在会话内
+ * （会话级一份）；always = 两边都有、各管各的。
+ */
+export const EXTENSION_PANEL_SCOPED_MOUNT_POINTS = [
+  "floating",
+] as const satisfies readonly ExtensionPanelMountPointId[];
 export function isExtensionPanelLayout(value: string): value is ExtensionPanelLayout {
+  return (EXTENSION_PANEL_LAYOUTS as readonly string[]).includes(value);
+}
+
+/**
+ * 悬浮窗外观词表（spec 第 21 条 appearance 字段）：
+ * - `window`（缺省）：宿主画标题栏 / 边框，可拖动可拉伸，自动出现一个；
+ * - `bare`：无边框，实例由插件通过桥创建 / 关闭 / 移动。
+ */
+export const EXTENSION_PANEL_APPEARANCES = ["window", "bare"] as const;
+export type ExtensionPanelAppearance = (typeof EXTENSION_PANEL_APPEARANCES)[number];
+/** appearance 仅适用于悬浮窗槽位（其他槽位没有「窗口外壳」语义，声明即拒载）。 */
+export const EXTENSION_PANEL_APPEARANCE_MOUNT_POINTS = [
+  "floating",
+] as const satisfies readonly ExtensionPanelMountPointId[];
+export function isExtensionPanelAppearance(value: string): value is ExtensionPanelAppearance {
+  return (EXTENSION_PANEL_APPEARANCES as readonly string[]).includes(value);
+}
+
+function unusedIsExtensionPanelLayout(value: string): value is ExtensionPanelLayout {
   return (EXTENSION_PANEL_LAYOUTS as readonly string[]).includes(value);
 }
 
@@ -168,6 +199,11 @@ export const PLUGIN_PANEL_METHODS = {
   closePanel: "host/close-panel",
   resizePanel: "host/resize-panel",
   openExternal: "host/open-external",
+  floatingOpen: "host/floating-open",
+  floatingClose: "host/floating-close",
+  floatingMove: "host/floating-move",
+  floatingResize: "host/floating-resize",
+  floatingFocus: "host/floating-focus",
 } as const;
 export type PluginPanelMethod = (typeof PLUGIN_PANEL_METHODS)[keyof typeof PLUGIN_PANEL_METHODS];
 
@@ -179,6 +215,11 @@ export const PLUGIN_PANEL_METHOD_PERMISSIONS: Record<PluginPanelMethod, Extensio
   "host/context": "workspace-context",
   "host/close-panel": "panel-control",
   "host/resize-panel": "panel-control",
+  "host/floating-open": "panel-control",
+  "host/floating-close": "panel-control",
+  "host/floating-move": "panel-control",
+  "host/floating-resize": "panel-control",
+  "host/floating-focus": "panel-control",
   "host/open-external": "open-external",
 };
 
@@ -197,6 +238,8 @@ export const PLUGIN_PANEL_ERROR_CODES = [
   "timeout",
   "version-mismatch",
   "internal",
+  /** 悬浮实例的目标部件没有挂载在当前页面（被开关关闭、不属于这个视图或工作区）。 */
+  "not-mounted",
 ] as const;
 export type PluginPanelErrorCode = (typeof PLUGIN_PANEL_ERROR_CODES)[number];
 
@@ -240,6 +283,8 @@ export const pluginPanelHostInfoFrameSchema = z
     locale: z.string().min(1),
     /** 需 workspace-context 权限时含 workspaceRoot / workingDirectory；未授权时省略。 */
     context: z.record(z.string(), z.string()).optional(),
+    /** 无边框悬浮实例文档专有：本实例 id（spec 第 21 条）。普通面板省略。 */
+    instanceId: z.string().min(1).optional(),
   })
   .strict();
 export type PluginPanelHostInfoFrame = z.infer<typeof pluginPanelHostInfoFrameSchema>;
@@ -270,6 +315,49 @@ export const pluginPanelOpenExternalParamsSchema = z.object({ url: z.string().mi
 export const pluginPanelResizePanelParamsSchema = z
   .object({ width: z.number().int().positive() })
   .strict();
+
+/** 无边框悬浮实例 id：插件自定义或宿主生成的形态约束。 */
+export const PLUGIN_PANEL_FLOATING_INSTANCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const PLUGIN_PANEL_FLOATING_MAX_INSTANCES = 32;
+export const pluginPanelFloatingOpenParamsSchema = z
+  .object({
+    panelId: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+    width: z.number().int().min(48).max(1200),
+    height: z.number().int().min(48).max(1200),
+    id: z.string().regex(PLUGIN_PANEL_FLOATING_INSTANCE_ID_PATTERN).optional(),
+  })
+  .strict();
+export type PluginPanelFloatingOpenParams = z.infer<typeof pluginPanelFloatingOpenParamsSchema>;
+export const pluginPanelFloatingCloseParamsSchema = z
+  .object({ id: z.string().regex(PLUGIN_PANEL_FLOATING_INSTANCE_ID_PATTERN) })
+  .strict();
+export const pluginPanelFloatingMoveParamsSchema = z
+  .object({
+    id: z.string().regex(PLUGIN_PANEL_FLOATING_INSTANCE_ID_PATTERN),
+    /** 相对位移：面板不知道自己在容器里的绝对坐标（宿主只渲染、不下发位置）。 */
+    dx: z.number().finite(),
+    dy: z.number().finite(),
+  })
+  .strict();
+
+export const pluginPanelFloatingResizeParamsSchema = z
+  .object({
+    id: z.string().regex(PLUGIN_PANEL_FLOATING_INSTANCE_ID_PATTERN),
+    /** 尺寸增量（px），同样不依赖面板知道自己的绝对尺寸。 */
+    dw: z.number().finite(),
+    dh: z.number().finite(),
+    /**
+     * 被拖动的角（缺省 se：右下角在动、左上角不动）。从左 / 上边缘拉伸时传 nw / sw / ne，
+     * 宿主同步平移位置，对角保持不动——面板不知道自己的绝对坐标，自己做不了这一步。
+     */
+    anchor: z.enum(["se", "sw", "ne", "nw"]).optional(),
+  })
+  .strict();
+export const pluginPanelFloatingFocusParamsSchema = z
+  .object({ id: z.string().regex(PLUGIN_PANEL_FLOATING_INSTANCE_ID_PATTERN) })
+  .strict();
+export const PLUGIN_PANEL_FLOATING_MIN_SIZE = 48;
+export const PLUGIN_PANEL_FLOATING_MAX_SIZE = 2400;
 
 /** 主题 CSS 变量快照：宿主推给面板，随 host-info / theme-changed 携带（U3-16）。 */
 export type PluginPanelThemeSnapshot = Record<string, string>;

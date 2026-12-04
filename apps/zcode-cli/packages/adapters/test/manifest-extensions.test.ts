@@ -146,6 +146,13 @@ test("区块 3：location 按挂载点注册表裁决（U3-4）——扩枚举�
           { id: "d", title: "D", entry: "d.html", location: "session-left-rail" },
           { id: "e", title: "E", entry: "e.html", location: "draft-capsule" },
           { id: "f", title: "F", entry: "f.html", location: "draft-shortcut" },
+          {
+            id: "g",
+            title: "G",
+            entry: "g.html",
+            location: "floating",
+            scope: "draft",
+          },
           { id: "bad", title: "X", entry: "x.html", location: "status-bar" },
           { id: "bad-icon", title: "Y", entry: "y.html", location: "sidebar-item", icon: "Note!" },
         ],
@@ -162,6 +169,7 @@ test("区块 3：location 按挂载点注册表裁决（U3-4）——扩枚举�
       "session-left-rail",
       "draft-capsule",
       "draft-shortcut",
+      "floating",
     ],
   );
   assert.equal(parsed.ui?.panels[0].icon, "note");
@@ -377,6 +385,51 @@ test("区块 3：面板 layout 排布词表（U3-4 layout）——stack / exclus
     [
       ["a", "stack"],
       ["b", "exclusive"],
+      ["c", undefined],
+    ],
+  );
+  assert.equal(
+    parsed.diagnostics.filter((diagnostic) => diagnostic.code === "plugin_ui_panel_declaration_invalid")
+      .length,
+    2,
+  );
+});
+
+test("区块 3：面板 appearance 外观词表——bare / window 仅悬浮窗槽位可用，其他槽位声明即拒载", () => {
+  const parsed = parsePluginExtensionDeclarations({
+    manifest: {
+      ui: {
+        panels: [
+          {
+            id: "a",
+            title: "A",
+            entry: "a.html",
+            location: "floating",
+            scope: "draft",
+            appearance: "bare",
+          },
+          {
+            id: "b",
+            title: "B",
+            entry: "b.html",
+            location: "floating",
+            scope: "draft",
+            appearance: "window",
+          },
+          { id: "c", title: "C", entry: "c.html", location: "floating", scope: "draft" },
+          { id: "bad-value", title: "X", entry: "x.html", location: "floating", scope: "draft", appearance: "glass" },
+          // appearance 仅适用于悬浮窗槽位：合法值声明在别的槽位同样拒载。
+          { id: "misplaced", title: "Y", entry: "y.html", location: "sidebar-item", appearance: "bare" },
+        ],
+      },
+    },
+    rootPath: "/plugins/demo",
+  });
+  assert.deepEqual(
+    parsed.ui?.panels.map((panel) => [panel.id, panel.appearance]),
+    [
+      ["a", "bare"],
+      ["b", "window"],
       ["c", undefined],
     ],
   );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { IPluginManagementService } from "@zcode/services";
 import { Button } from "@/components/ui/button.js";
@@ -18,6 +18,10 @@ import { extensionPanelPageKey } from "@/extensionPanels/extensionPanelPageStore
 // 这是唯一「常驻内容」形态的槽位：宽屏（≥1280px）时在会话列左右各占一条 240px 竖轨
 // （占真实布局宽度，会话列让位，不盖内容），堆叠该槽位声明的沙箱面板；
 // 窄屏 / 移动端由 CSS 媒体查询隐藏（空间不存在，不挤内容）。可整轨折叠为 24px。
+// 区块 4 懒挂载：轨被 CSS 隐藏（<1280px）时不挂 iframe——每个面板 iframe 是真实内存，
+// 窄桌面 / 手机 Web 上不该为看不见的轨常驻 N 个 iframe。轨首次被布局为可见后才挂载
+// （IntersectionObserver；宽屏首屏即命中，行为不变）。不用 matchMedia：部分宿主不派发
+// resize / matchMedia 事件（见下方注释）。
 
 export function ExtensionSessionRail({
   side,
@@ -38,6 +42,8 @@ export function ExtensionSessionRail({
   // 生效的关闭集合：会话自己保存过用会话的，否则用全局基线。
   const hiddenPanels = useEffectiveExtensionPanelHidden(sessionKey);
   const [collapsed, setCollapsed] = useState(false);
+  const laidOutRef = useRef<HTMLDivElement | null>(null);
+  const laidOut = useLaidOutOnce(laidOutRef);
   const targetServiceResolution = useWorkspaceServicesResolution(
     workspacePath ?? undefined,
     undefined,
@@ -61,6 +67,7 @@ export function ExtensionSessionRail({
     targetServiceResolution.services.pluginManagementService;
   return (
     <aside
+      ref={laidOutRef}
       className={cn(
         // 占真实布局宽度（面板内容填进会话区两侧的空白，不开辟带边线/底色的独立区域）；
         // 折叠态收成 24px 空白，仅保留展开按钮。窄屏隐藏走 CSS 媒体查询而非 JS 视口状态：
@@ -90,7 +97,7 @@ export function ExtensionSessionRail({
           )}
         </Button>
       </div>
-      {!collapsed ? (
+      {!collapsed && laidOut ? (
         // 会话头部已横贯全宽（WorkspaceShellLayout 中头部在布局行之上），轨与内容同起于
         // 头部下沿——轨整条贴边，不留空带；底部留出按钮条。
         <div className="absolute inset-x-0 bottom-6 top-0 flex flex-col divide-y divide-border/50">
@@ -118,4 +125,23 @@ export function ExtensionSessionRail({
       ) : null}
     </aside>
   );
+}
+
+/** 元素首次被布局为可见（非 display:none、有尺寸）后恒为 true；无 IntersectionObserver 的环境直接 true。 */
+function useLaidOutOnce(ref: RefObject<HTMLElement | null>): boolean {
+  const [laidOut, setLaidOut] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (laidOut || typeof IntersectionObserver === "undefined") return;
+    const element = ref.current;
+    if (!element) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting && entry.target === element)) {
+        setLaidOut(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [laidOut, ref]);
+  return laidOut;
 }

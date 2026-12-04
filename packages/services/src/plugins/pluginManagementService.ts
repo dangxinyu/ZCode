@@ -14,6 +14,7 @@ interface PluginManagementServiceDependencies {
     | "onDynamicPluginOperationProgress"
     | "getPluginsOverview"
     | "installPlugin"
+    | "upgradePlugin"
     | "uninstallPlugin"
     | "restoreBuiltinPlugin"
     | "configurePlugin"
@@ -43,6 +44,7 @@ export function createPluginManagementService(
       agent.onDynamicPluginOperationProgress(operationId),
     getPluginsOverview: (params) => agent.getPluginsOverview(params),
     installPlugin: (params) => agent.installPlugin(params),
+    upgradePlugin: (params) => agent.upgradePlugin(params),
     uninstallPlugin: (params) => agent.uninstallPlugin(params),
     restoreBuiltinPlugin: (params) => agent.restoreBuiltinPlugin(params),
     configurePlugin: (params) => agent.configurePlugin(params),

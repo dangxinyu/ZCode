@@ -5,6 +5,8 @@ import {
   zcodePluginsListParamsSchema,
   zcodePluginsSetEnabledParamsSchema,
   zcodePluginsInstallParamsSchema,
+  zcodePluginsUpgradeParamsSchema,
+  zcodePluginsReconcileParamsSchema,
   zcodePluginsUninstallParamsSchema,
   zcodePluginsValidateParamsSchema,
   zcodePluginsDescribeParamsSchema,
@@ -26,6 +28,7 @@ import {
   type ZCodePluginsConfigureResult,
   type ZCodePluginsDescribeResult,
   type ZCodePluginsInstallResult,
+  type ZCodePluginsReconcileResult,
   type ZCodePluginsListResult,
   type ZCodePluginsOverviewResult,
   type ZCodePluginsPanelAssetGetResult,
@@ -52,12 +55,16 @@ import {
   discoverNodePluginsSync,
   installExtensionPluginRoot,
   listInstalledPluginRecords,
+  loadExtensionToolRuntime,
   resolveInside,
+  upgradeExtensionPluginRoot,
 } from "@zcode/adapters/plugins";
 import { resolve as resolvePathNative, join, sep } from "node:path";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { withPluginStorageLock } from "../lib/plugin-storage-lock.js";
 import { getCliStorageRoot, getPluginStorageRoot } from "../app/paths.js";
+import { getPluginDataDir } from "@zcode/adapters/plugins";
 import { resolveOfficialPluginHostMcpServerNames } from "../app/official-plugin-definitions.js";
 import { createConfig, resolvePath, type ConfigResult } from "@zcode/adapters/config";
 import { parseParams, type ZCodeProtocolAgentServerContext } from "./server-types.js";
@@ -114,6 +121,7 @@ function toPluginInfo(plugin: PluginMetadata, configResult?: ConfigResult): ZCod
               ...(panel.icon !== undefined ? { icon: panel.icon } : {}),
               ...(panel.scope !== undefined ? { scope: panel.scope } : {}),
               ...(panel.layout !== undefined ? { layout: panel.layout } : {}),
+              ...(panel.appearance !== undefined ? { appearance: panel.appearance } : {}),
               ...(panel.titleI18n ? { titleI18n: panel.titleI18n } : {}),
               ...(panel.permissions ? { permissions: [...panel.permissions] } : {}),
             })),
@@ -261,6 +269,7 @@ export async function setPluginEnabled(
 ): Promise<ZCodePluginsSetEnabledResult> {
   const params = parseParams(zcodePluginsSetEnabledParamsSchema, rawParams);
   abortSignal?.throwIfAborted();
+  await pruneOrphanExtensionPluginDataOnce(params.workspace.workspacePath, context.logger);
   const result = await setZCodePluginEnabled({
     enabled: params.enabled,
     logger: context.logger,
@@ -286,53 +295,206 @@ export async function installPlugin(
   const params = parseParams(zcodePluginsInstallParamsSchema, rawParams);
   const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
   return await withPluginStorageLock(pluginStorageRoot, async () => {
-    // spec G 节 P28：与发现同一管线校验源目录——把 sourcePath 当 inline 目录跑一次完整发现。
+    await pruneOrphanExtensionPluginData(pluginStorageRoot, context.logger);
     const sourcePath = resolvePathNative(params.sourcePath);
-    const outcome = discoverNodePluginsSync({
-      config: {
-        dirs: [sourcePath],
-        enabled: true,
-        enabledPlugins: {},
-        extraKnownMarketplaces: {},
-        options: {},
-        suppressedBuiltins: [],
-      },
-      storageRoot: pluginStorageRoot,
-      workingDirectory: params.workspace.workspacePath,
-    });
-    const sourcePlugin = outcome.plugins.find(
-      (plugin) => plugin.source === "inline" && plugin.rootPath === sourcePath,
+    const sourcePlugin = validateExtensionSourceDir(
+      sourcePath,
+      pluginStorageRoot,
+      params.workspace.workspacePath,
     );
-    // 清单缺失 / 非法（name 取不到）时这里为空：拒绝安装，诊断原样返回（P29，不抛协议错）。
-    if (!sourcePlugin) {
-      return { diagnostics: outcome.diagnostics.map(toPluginDiagnostic) };
+    if (!sourcePlugin.outcome) {
+      return { diagnostics: sourcePlugin.diagnostics };
     }
     // P29：冲突与复制裁决在 adapters 单点（目标已存在 / IO 失败抛错，半成品即清理）。
     await installExtensionPluginRoot({
       sourcePath,
       storageRoot: pluginStorageRoot,
-      name: sourcePlugin.name,
+      name: sourcePlugin.outcome.name,
     });
-    // 重跑完整发现拿安装后的投影（source=extension、enabled=false，P30）。
-    const configResult = createPluginConfigView(context, params.workspace.workspacePath, undefined);
+    return await projectInstalledExtension(
+      context,
+      params.workspace.workspacePath,
+      pluginStorageRoot,
+      sourcePlugin.outcome.name,
+      sourcePlugin.diagnostics,
+    );
+  });
+}
+
+/**
+ * 区块 4 L6：目录升级 = 用新源目录原子替换 `extensions/<name>/`。源目录与安装同一校验管线；
+ * 清单 name 必须等于目标插件名（升级不是换插件）；目标未安装由 adapters 拒绝。
+ * `enabledPlugins` 与 `dataPath` 不动。
+ */
+export async function upgradePlugin(
+  context: ZCodeProtocolAgentServerContext,
+  rawParams: unknown,
+): Promise<ZCodePluginsInstallResult> {
+  const params = parseParams(zcodePluginsUpgradeParamsSchema, rawParams);
+  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
+  return await withPluginStorageLock(pluginStorageRoot, async () => {
+    await pruneOrphanExtensionPluginData(pluginStorageRoot, context.logger);
+    const sourcePath = resolvePathNative(params.sourcePath);
+    const sourcePlugin = validateExtensionSourceDir(
+      sourcePath,
+      pluginStorageRoot,
+      params.workspace.workspacePath,
+    );
+    if (!sourcePlugin.outcome) {
+      return { diagnostics: sourcePlugin.diagnostics };
+    }
+    const expectedPluginId = `${sourcePlugin.outcome.name}@extension`;
+    if (expectedPluginId !== params.pluginId) {
+      throw new Error(
+        `Extension plugin upgrade source name mismatch: ${sourcePlugin.outcome.name} does not match ${params.pluginId}`,
+      );
+    }
+    await upgradeExtensionPluginRoot({
+      sourcePath,
+      storageRoot: pluginStorageRoot,
+      name: sourcePlugin.outcome.name,
+    });
+    return await projectInstalledExtension(
+      context,
+      params.workspace.workspacePath,
+      pluginStorageRoot,
+      sourcePlugin.outcome.name,
+      sourcePlugin.diagnostics,
+    );
+  });
+}
+
+/**
+ * 区块 4 热应用（spec bootstrap/specs/plugin-lifecycle.md L1）：重跑发现与工具 loader，
+ * 对本 server 内全部会话 reconcile 扩展工具。扩展插件是 user 级，与工作区无关，不做过滤。
+ * 插件管理跑在独立管理进程（那里没有会话），所以真正的热应用由 services 把本请求扇出到
+ * 各活跃会话进程；两处走同一函数，无分叉。
+ */
+export async function reconcilePlugins(
+  context: ZCodeProtocolAgentServerContext,
+  rawParams: unknown,
+): Promise<ZCodePluginsReconcileResult> {
+  const params = parseParams(zcodePluginsReconcileParamsSchema, rawParams);
+  const workingDirectory = params.workspace.workspacePath;
+  const configResult = createPluginConfigView(context, workingDirectory, undefined);
+  const outcome = resolveZCodePlugins({
+    configResult,
+    logger: context.logger,
+    workingDirectory,
+  });
+  const runtime = await loadExtensionToolRuntime({ plugins: outcome.plugins, logger: context.logger });
+  let appliedSessions = 0;
+  for (const record of context.sessions.values()) {
+    record.app.runtime.reconcileExtensionTools(runtime.port);
+    appliedSessions += 1;
+  }
+  return { appliedSessions };
+}
+
+/**
+ * 区块 4 L12：孤儿数据清理——`plugins/data/<name>@extension` 存在而 `extensions/<name>` 已不存在
+ * 时删除该数据目录。只碰 `@extension` 命名空间（`@inline` 数据属于 plugins.dirs 配置的插件，
+ * 可能被重新配置回来）。每次启停 / 安装 / 升级都跑（开销 = 一次 readdir）；调用方已持有
+ * withPluginStorageLock。
+ */
+async function pruneOrphanExtensionPluginData(
+  storageRoot: string,
+  logger?: ZCodeProtocolAgentServerContext["logger"],
+): Promise<void> {
+  const dataRoot = join(storageRoot, "data");
+  let entries: string[];
+  try {
+    entries = await readdir(dataRoot);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!entry.endsWith("@extension")) continue;
+    const name = entry.slice(0, -"@extension".length);
+    // 升级中途的 .old-<uuid> 旧目录不算「已不存在」：升级事务持有同一把锁，这里不会撞上。
+    if (directoryExists(join(storageRoot, "extensions", name))) continue;
+    await rm(join(dataRoot, entry), { force: true, recursive: true });
+    logger?.info("Pruned orphan extension plugin data", { pluginId: entry });
+  }
+}
+
+/** setEnabled 不在存储锁内，单独走一次带锁的一次性清理。 */
+async function pruneOrphanExtensionPluginDataOnce(
+  workingDirectory: string,
+  logger?: ZCodeProtocolAgentServerContext["logger"],
+): Promise<void> {
+  const storageRoot = resolvePluginStorageRoot(workingDirectory);
+  await withPluginStorageLock(storageRoot, () =>
+    pruneOrphanExtensionPluginData(storageRoot, logger),
+  );
+}
+
+function directoryExists(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** 与发现同一管线校验源目录（spec G 节 P28）：把 sourcePath 当 inline 目录跑一次完整发现。 */
+function validateExtensionSourceDir(
+  sourcePath: string,
+  pluginStorageRoot: string,
+  workingDirectory: string,
+): { outcome: { name: string } | null; diagnostics: ZCodePluginsInstallResult["diagnostics"] } {
+  const outcome = discoverNodePluginsSync({
+    config: {
+      dirs: [sourcePath],
+      enabled: true,
+      enabledPlugins: {},
+      extraKnownMarketplaces: {},
+      options: {},
+      suppressedBuiltins: [],
+    },
+    storageRoot: pluginStorageRoot,
+    workingDirectory,
+  });
+  const sourcePlugin = outcome.plugins.find(
+    (plugin) => plugin.source === "inline" && plugin.rootPath === sourcePath,
+  );
+  // 清单缺失 / 非法（name 取不到）时这里为空：拒绝，诊断原样返回（P29，不抛协议错）。
+  if (!sourcePlugin) {
+    return { outcome: null, diagnostics: outcome.diagnostics.map(toPluginDiagnostic) };
+  }
+  return {
+    outcome: { name: sourcePlugin.name },
+    diagnostics: outcome.diagnostics
+      .filter((diagnostic) => diagnostic.severity === "warning")
+      .map(toPluginDiagnostic),
+  };
+}
+
+/** 重跑完整发现，按清单 name 取安装 / 升级后的投影（source=extension）。 */
+async function projectInstalledExtension(
+  context: ZCodeProtocolAgentServerContext,
+  workingDirectory: string,
+  pluginStorageRoot: string,
+  name: string,
+  diagnostics: ZCodePluginsInstallResult["diagnostics"],
+): Promise<ZCodePluginsInstallResult> {
+    const configResult = createPluginConfigView(context, workingDirectory, undefined);
     const installedOutcome = resolveZCodePlugins({
       configResult,
       logger: context.logger,
-      workingDirectory: params.workspace.workspacePath,
+      workingDirectory,
     });
     const installed = installedOutcome.plugins.find(
-      (plugin) => plugin.id === `${sourcePlugin.name}@extension`,
+      (plugin) => plugin.id === `${name}@extension`,
     );
     if (!installed) {
-      throw new Error(`Extension plugin installed but not discovered: ${sourcePlugin.name}`);
+      throw new Error(`Extension plugin installed but not discovered: ${name}`);
     }
     return {
       plugin: toPluginInfo(installed, configResult),
-      diagnostics: outcome.diagnostics
-        .filter((diagnostic) => diagnostic.severity === "warning")
-        .map(toPluginDiagnostic),
+      diagnostics,
     };
-  });
 }
 
 export async function getPluginsOverview(
@@ -370,6 +532,12 @@ export async function uninstallPlugin(
     removeCache: params.removeCache,
     workingDirectory: params.workspace.workspacePath,
   });
+  // 区块 4 L11：扩展插件卸载即删 dataPath（没有安装记录，残留数据不可能再被读到）；
+  // 官方 / 存量插件的 data 清理在 uninstallZCodeMarketplacePlugin 内已按同一语义处理。
+  if (removed?.id.endsWith("@extension")) {
+    const storageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
+    await rm(getPluginDataDir(storageRoot, removed.id), { force: true, recursive: true });
+  }
   return {
     ...(removed ? { removedPlugin: toInstalledPluginSummary(removed) } : {}),
     diagnostics: [],

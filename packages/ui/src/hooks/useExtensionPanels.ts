@@ -1,9 +1,11 @@
 import { useMemo } from "react";
 import {
   EXTENSION_UI_PERMISSIONS,
+  EXTENSION_PANEL_APPEARANCES,
   EXTENSION_PANEL_LAYOUTS,
   EXTENSION_PANEL_SCOPES,
   isExtensionPanelMountPointId,
+  type ExtensionPanelAppearance,
   type ExtensionPanelLayout,
   type ExtensionPanelMountPointId,
   type ExtensionPanelScope,
@@ -41,6 +43,8 @@ export interface ExtensionPanelProjection {
   layout: ExtensionPanelLayout;
   /** 插件 logo（插件根内的图片相对路径）；无则回退宿主内置图标。 */
   logo?: string;
+  /** 悬浮窗外观（缺省 window）：window 带宿主外壳 / bare 无边框多实例。 */
+  appearance: ExtensionPanelAppearance;
 }
 
 export function resolveExtensionPanelTitle(
@@ -87,6 +91,11 @@ export function useExtensionPanels(
             panel.layout && (EXTENSION_PANEL_LAYOUTS as readonly string[]).includes(panel.layout)
               ? panel.layout
               : "stack",
+          appearance:
+            panel.appearance &&
+            (EXTENSION_PANEL_APPEARANCES as readonly string[]).includes(panel.appearance)
+              ? panel.appearance
+              : "window",
           ...(panel.icon !== undefined ? { icon: panel.icon } : {}),
           ...(plugin.ui.logo ? { logo: plugin.ui.logo } : {}),
         });
@@ -94,8 +103,9 @@ export function useExtensionPanels(
     }
     // 全局开关（设置 → 扩展插件 → 界面部件）：非会话区槽位在这里直接过滤掉被关闭的面板，
     // 所有容器（侧栏条目 / 头部按钮 / 设置导航 / side-pane…）无需逐个接入即生效。
-    // 会话区三槽位（左右轨 / 输入框气泡）不过滤——它们还要叠加会话层与独占裁决，
+    // 会话区槽位（左右轨 / 输入框气泡 / 悬浮窗）不过滤——它们还要叠加会话层与独占裁决，
     // 由 extensionPanelSessionStore 的 resolveVisibleExtensionSessionPanels 统一处理。
+    // 悬浮窗在新建任务页没有会话层，由悬浮层自己套全局开关。
     if (!(EXTENSION_SESSION_PANEL_LOCATIONS as readonly string[]).includes(location)) {
       return projections.filter(
         (panel) => globalHidden[extensionPanelPageKey(panel.pluginId, panel.panelId)] !== true,

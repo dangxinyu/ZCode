@@ -1,5 +1,6 @@
 import { readdirSync, rmSync, statSync } from "node:fs";
-import { cp, mkdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { cp, mkdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { ZCODE_EXTENSION_PLUGINS_DIR } from "@zcode/contracts";
 import { directoryExists, isNotFoundError } from "./helpers.js";
@@ -104,5 +105,49 @@ export async function installExtensionPluginRoot(input: {
     await rm(target, { force: true, recursive: true });
     throw error;
   }
+  return { rootPath: target };
+}
+
+/**
+ * 区块 4 L6：升级扩展插件 = 用新源目录**原子替换** `extensions/<name>/` 的内容。
+ * 清单校验与 name 裁决由调用方完成（与 install 同一管线）；目标未安装即拒绝——
+ * 升级不是安装。先复制到同卷临时目录，再「旧 → .old」「新 → 正式名」两步 rename，
+ * 任一步失败回滚旧目录，最后删除旧目录。`enabledPlugins` 与 `dataPath` 不在此处理。
+ */
+export async function upgradeExtensionPluginRoot(input: {
+  sourcePath: string;
+  storageRoot: string;
+  name: string;
+}): Promise<{ rootPath: string }> {
+  if (/[\\]/.test(input.name) || input.name.startsWith(".")) {
+    throw new Error(`Invalid extension plugin name: ${input.name}`);
+  }
+  const source = resolve(input.sourcePath);
+  if (!statSync(source, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`Extension plugin source is not a directory: ${source}`);
+  }
+  const extensionsRoot = extensionPluginsRoot(input.storageRoot);
+  const target = resolve(join(extensionsRoot, input.name));
+  if (!directoryExists(target)) {
+    throw new Error(`Extension plugin is not installed: ${input.name} (${target})`);
+  }
+  const nonce = randomUUID();
+  const staging = join(extensionsRoot, `.${input.name}.upgrade-${nonce}.tmp`);
+  const previous = join(extensionsRoot, `.${input.name}.old-${nonce}`);
+  await cp(source, staging, { recursive: true, errorOnExist: true, force: false });
+  try {
+    await rename(target, previous);
+  } catch (error) {
+    await rm(staging, { force: true, recursive: true });
+    throw error;
+  }
+  try {
+    await rename(staging, target);
+  } catch (error) {
+    await rename(previous, target).catch(() => undefined);
+    await rm(staging, { force: true, recursive: true });
+    throw error;
+  }
+  await rm(previous, { force: true, recursive: true });
   return { rootPath: target };
 }

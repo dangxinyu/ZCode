@@ -1,10 +1,15 @@
 // 区块 2：进程内工具加载器单测（node:test，`npx tsx --test` 直跑）。
 // 对应 spec：apps/zcode-cli/packages/core/specs/plugin-in-process-tools.md 验收场景 1–7。
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import type { PluginConfig } from "@zcode/contracts";
 import { discoverNodePluginsSync } from "../src/plugins/index.js";
-import { loadExtensionToolRuntime } from "../src/plugins/extension-tool-loader.js";
+import {
+  EXTENSION_TOOL_IMPORT_TIMEOUT_MS,
+  loadExtensionToolRuntime,
+} from "../src/plugins/extension-tool-loader.js";
 import { createTempStorageRoot, writePlugin, type TempStorageRoot } from "./plugin-test-fixtures.js";
 
 // ESM 工具模块：Node 按 URL 缓存，每个用例用独立 storage root 天然隔离。
@@ -262,6 +267,69 @@ test("场景 7b：停用的扩展插件不产出描述符；启用后产出", as
     assert.ok(!disabled.port);
     const enabled = await load(storageRoot, ["demo-tools@extension"]);
     assert.equal(enabled.descriptors.length, 1);
+  } finally {
+    storageRoot.cleanup();
+  }
+});
+
+// ── 区块 4：目录升级（entry sha-256 cache-busting）与加载防护（spec bootstrap/specs/plugin-lifecycle.md L6–L10）──
+
+test("区块 4 场景 2：同目录替换 entry 内容后重新加载拿到新实现（ESM URL 缓存被 cache-busting 绕开）", async () => {
+  const storageRoot = createTempStorageRoot("loader-upgrade");
+  writePlugin(storageRoot, {
+    files: { "tools.mjs": toolModuleSource(["greet"]).replace('"greet"', '"v1"') },
+    manifest: manifestWithTools({ greet: {} }),
+    source: "extension",
+  });
+  try {
+    const first = await load(storageRoot, ["demo-tools@extension"]);
+    assert.equal(
+      ((await first.port!.invoke(
+        { pluginId: "demo-tools@extension", toolName: "greet" },
+        { workingDirectory: storageRoot.path, workspaceRoot: storageRoot.path },
+      )) as { tool: string }).tool,
+      "v1",
+    );
+    writeFileSync(
+      join(storageRoot.path, "extensions", "demo-tools", "tools.mjs"),
+      toolModuleSource(["greet"]).replace('"greet"', '"v2"'),
+    );
+    const second = await load(storageRoot, ["demo-tools@extension"]);
+    assert.equal(
+      ((await second.port!.invoke(
+        { pluginId: "demo-tools@extension", toolName: "greet" },
+        { workingDirectory: storageRoot.path, workspaceRoot: storageRoot.path },
+      )) as { tool: string }).tool,
+      "v2",
+    );
+  } finally {
+    storageRoot.cleanup();
+  }
+});
+
+test("区块 4 场景 3：entry 顶层 await 永不 resolve → import 超时诊断，其余插件照常，App 构建不被拖住", async () => {
+  const storageRoot = createTempStorageRoot("loader-timeout");
+  writePlugin(storageRoot, {
+    files: { "tools.mjs": "await new Promise(() => {});\nexport const tools = { hung: { async execute() { return 1; } } };\n" },
+    manifest: manifestWithTools({ hung: {} }),
+    source: "extension",
+  });
+  writePlugin(storageRoot, {
+    files: { "tools.mjs": toolModuleSource(["ok"]) },
+    manifest: { ...manifestWithTools({ ok: {} }), name: "healthy-tools" },
+    source: "extension",
+  });
+  try {
+    const runtime = await loadExtensionToolRuntime({
+      importTimeoutMs: 50,
+      plugins: discoverPlugins(storageRoot, ["demo-tools@extension", "healthy-tools@extension"]),
+    });
+    assert.deepEqual(
+      runtime.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.pluginId]),
+      [["plugin_tools_runtime_timeout", "demo-tools@extension"]],
+    );
+    assert.deepEqual(runtime.descriptors.map((descriptor) => descriptor.pluginId), ["healthy-tools@extension"]);
+    assert.equal(EXTENSION_TOOL_IMPORT_TIMEOUT_MS, 5_000);
   } finally {
     storageRoot.cleanup();
   }

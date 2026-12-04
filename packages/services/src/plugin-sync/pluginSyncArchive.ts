@@ -30,10 +30,6 @@ export interface PluginSyncArchiveMetadata {
     directoryName: string;
     enabled?: boolean;
   }>;
-  marketplaceSources?: Array<{
-    marketplaceId: string;
-    directoryName: string;
-  }>;
 }
 
 interface PluginSyncArchiveExtractOptions {

@@ -42,7 +42,7 @@ _Avoid_: 把商店 listing 元数据称作组件
 扩展插件经 `ui.panels` 声明的界面面板：沙箱 iframe 加载插件自带 HTML 文档，经 Panel Bridge 获得受控能力；桌面走 `zcode-ext-panel://` 授权协议（站点隔离独立进程），Web 端走 `plugins/panelAsset/get`（属性级沙箱）。加载超时/失败只影响面板占位，不阻塞宿主。_Avoid_: 插件界面（含糊）、webview 面板（实现误导）、插件页面。
 
 **Mount Point（挂载点）**:
-宿主声明的面板槽位通用资源（`shared EXTENSION_PANEL_MOUNT_POINTS`，11 个）：side-pane / settings-section / sidebar-item / header-action / composer-strip / settings-nav-item / sidebar-top-action / sidebar-bottom-action / session-left-rail / session-right-rail，以及仅占位的 top-bar-strip。插件以清单 `location` 引用；新增槽位只扩枚举 + 宿主容器组件，禁止按插件 id 硬编码位置。图标入口槽位（sidebar-item / header-action）以清单 `icon` 声明宿主内置图标（`EXTENSION_PANEL_ICONS`，词表外回退）。_Avoid_: 位置、插槽。
+宿主声明的面板槽位通用资源（`shared EXTENSION_PANEL_MOUNT_POINTS`，14 个）：side-pane / settings-section / sidebar-item / header-action / composer-strip / settings-nav-item / sidebar-top-action / sidebar-bottom-action / session-left-rail / session-right-rail，仅占位的 top-bar-strip（顶部 Dock 宿主），新建任务页专属的 draft-capsule（问候语下方胶囊）/ draft-shortcut（输入框下方芯片）/ floating（可拖动可拉伸的悬浮窗，新建任务页与会话页共用：scope=draft 全局一份 / session 会话级一份；清单 `appearance: bare` 时为无边框多实例，由插件经桥 host/floating-open / close / move / resize 管理）。插件以清单 `location` 引用；新增槽位只扩枚举 + 宿主容器组件，禁止按插件 id 硬编码位置。图标入口槽位（sidebar-item / header-action）以清单 `icon` 声明宿主内置图标（`EXTENSION_PANEL_ICONS`，词表外回退）。_Avoid_: 位置、插槽。
 
 **Panel Bridge（面板消息桥）**:
 面板与宿主间唯一的定向 MessagePort 通道（`plugin-panel-protocol`）：身份绑定端口发放时刻，消息体自报身份不信任；能力面受 UI 权限词表（tools / plugin-data / open-external / panel-control / workspace-context）约束，逐消息 Zod 校验 + 超时 + 频控。_Avoid_: IPC、postMessage 直连。

@@ -12,6 +12,15 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { resolveTheme, useTheme } from "@/useTheme.js";
 import { ExtensionPanelBridge, buildDesktopPanelSrc } from "./extensionPanelBridge.js";
+import {
+  closePluginFloatingInstance,
+  extensionFloatingOwnerKey,
+  extensionFloatingScopeKey,
+  movePluginFloatingInstance,
+  focusPluginFloatingInstance,
+  openPluginFloatingInstance,
+  resizePluginFloatingInstance,
+} from "./extensionFloatingInstanceStore.js";
 
 // ============================================================
 // 扩展插件 · 区块 3：沙箱面板容器（spec U3-1 ~ U3-3 / U3-9 / U3-16）。
@@ -50,6 +59,13 @@ interface ExtensionPanelContainerProps {
   /** side-pane 等槽位的关闭回调；提供时才下发 panel-control 能力的 close。 */
   onClose?: () => void;
   onResize?: (width: number) => void;
+  /** 无边框悬浮实例文档：本实例 id，随 host-info 下发（spec 第 21 条）。 */
+  instanceId?: string;
+  /**
+   * 悬浮实例的归属：传入会话 id = 会话级（会话内的入口必须传），不传 = 全局（新建任务页）。
+   * 只影响 host/floating-* 四个方法落到哪一份实例列表。
+   */
+  floatingSessionId?: string | null;
   className?: string;
 }
 
@@ -82,6 +98,8 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     sessionId,
     onClose,
     onResize,
+    instanceId,
+    floatingSessionId,
   } = props;
 
   // 内容源解析：桌面走授权协议；无该能力的端（Web）走 panelAsset RPC + Blob。
@@ -144,7 +162,8 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
       "open-external",
       "workspace-context",
     ]);
-    if (onClose || onResize) runtimeAvailable.add("panel-control");
+    // 无边框悬浮实例的三个方法始终在运行时可用（裁决在实例仓库：只能作用于本插件已挂载的 bare 部件）。
+    runtimeAvailable.add("panel-control");
     return permissions.filter((permission) => runtimeAvailable.has(permission));
   }, [onClose, onResize, permissions]);
 
@@ -170,6 +189,7 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
       pluginId,
       panelId,
       capabilities,
+      ...(instanceId !== undefined ? { instanceId } : {}),
       context: {
         workspaceRoot: workspacePath,
         sessionId,
@@ -202,6 +222,56 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
         openExternal: (url) => platform.openExternal(url),
         closePanel: () => onClose?.(),
         resizePanel: (width) => onResize?.(width),
+        floatingOpen: async (params) =>
+          openPluginFloatingInstance(
+            extensionFloatingOwnerKey(
+              extensionFloatingScopeKey(workspacePath, workspaceIdentity),
+              floatingSessionId,
+            ),
+            pluginId,
+            params,
+          ),
+        floatingClose: async (id) =>
+          closePluginFloatingInstance(
+            extensionFloatingOwnerKey(
+              extensionFloatingScopeKey(workspacePath, workspaceIdentity),
+              floatingSessionId,
+            ),
+            pluginId,
+            id,
+          ),
+        floatingResize: async (id, deltaWidth, deltaHeight, anchor) =>
+          resizePluginFloatingInstance(
+            extensionFloatingOwnerKey(
+              extensionFloatingScopeKey(workspacePath, workspaceIdentity),
+              floatingSessionId,
+            ),
+            pluginId,
+            id,
+            deltaWidth,
+            deltaHeight,
+            anchor,
+          ),
+        floatingFocus: async (id) =>
+          focusPluginFloatingInstance(
+            extensionFloatingOwnerKey(
+              extensionFloatingScopeKey(workspacePath, workspaceIdentity),
+              floatingSessionId,
+            ),
+            pluginId,
+            id,
+          ),
+        floatingMove: async (id, deltaX, deltaY) =>
+          movePluginFloatingInstance(
+            extensionFloatingOwnerKey(
+              extensionFloatingScopeKey(workspacePath, workspaceIdentity),
+              floatingSessionId,
+            ),
+            pluginId,
+            id,
+            deltaX,
+            deltaY,
+          ),
       },
       onReady: () => setStatus("ready"),
       onLoadTimeout: () => {
@@ -213,6 +283,8 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     capabilities,
     destroyBridge,
     entry,
+    floatingSessionId,
+    instanceId,
     locale,
     onClose,
     onResize,

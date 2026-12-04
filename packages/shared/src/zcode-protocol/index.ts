@@ -17,7 +17,11 @@ import {
 // 上述旧协议 client/server 组删除时，本文件整体删除。
 // 注：外部零消费 schema 多为存活 schema 联合的内部依赖，随宿主文件一起处理，勿单删。
 import { bashOutputDisplaySchema } from "../bash-output-display.js";
-import { EXTENSION_PANEL_LAYOUTS, EXTENSION_PANEL_SCOPES } from "../plugin-panel-protocol.js";
+import {
+  EXTENSION_PANEL_APPEARANCES,
+  EXTENSION_PANEL_LAYOUTS,
+  EXTENSION_PANEL_SCOPES,
+} from "../plugin-panel-protocol.js";
 // 后台详情共享精简的只读响应 schema，不携带命令或计时元数据。
 export * from "../background-bash-output.js";
 import { executionOutputPreviewSchema } from "../execution-output-preview.js";
@@ -2594,6 +2598,8 @@ export const zcodePluginUiPanelSchema = z
     scope: z.enum(EXTENSION_PANEL_SCOPES).optional(),
     // 排布（EXTENSION_PANEL_LAYOUTS 词表）：stack 可并排（缺省）/ exclusive 独占该槽位。
     layout: z.enum(EXTENSION_PANEL_LAYOUTS).optional(),
+    // 外观（EXTENSION_PANEL_APPEARANCES 词表）：window 带宿主外壳（缺省）/ bare 无边框多实例。
+    appearance: z.enum(EXTENSION_PANEL_APPEARANCES).optional(),
     // 面板内容入口（插件根内相对路径）：UI 宿主据此构造 zcode-ext-panel:// 源或
     // panelAsset/get 请求（spec U3-3）。
     entry: nonEmptyString,
@@ -3274,6 +3280,29 @@ export const zcodePluginsInstallResultSchema = z
   })
   .strict();
 export type ZCodePluginsInstallResult = z.infer<typeof zcodePluginsInstallResultSchema>;
+
+// 区块 4（spec apps/zcode-cli/packages/bootstrap/specs/plugin-lifecycle.md）：
+// plugins/upgrade = 用新源目录原子替换已安装扩展插件；pluginId 必须与源清单 name 对应。
+// 结果形状与 install 一致（被拒时 plugin 缺席，diagnostics 携带原因）。
+export const zcodePluginsUpgradeParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    sourcePath: nonEmptyString,
+  })
+  .strict();
+export type ZCodePluginsUpgradeParams = z.infer<typeof zcodePluginsUpgradeParamsSchema>;
+
+// plugins/reconcile = 请求会话进程重跑工具 loader 并对它持有的全部会话 reconcile 扩展工具。
+// 插件管理跑在独立管理进程，启停 / 安装 / 升级 / 卸载后由 services 把本请求扇出到各活跃会话进程。
+export const zcodePluginsReconcileParamsSchema = z
+  .object({ workspace: zcodeWorkspaceRefSchema })
+  .strict();
+export type ZCodePluginsReconcileParams = z.infer<typeof zcodePluginsReconcileParamsSchema>;
+export const zcodePluginsReconcileResultSchema = z
+  .object({ appliedSessions: z.number().int().nonnegative() })
+  .strict();
+export type ZCodePluginsReconcileResult = z.infer<typeof zcodePluginsReconcileResultSchema>;
 
 export const zcodePluginsRestoreBuiltinParamsSchema = z
   .object({
@@ -4186,6 +4215,8 @@ export const zcodeProtocolMethods = {
   pluginsResolveSuggestedReference: "plugins/resolveSuggestedReference",
   pluginsSetEnabled: "plugins/setEnabled",
   pluginsInstall: "plugins/install",
+  pluginsUpgrade: "plugins/upgrade",
+  pluginsReconcile: "plugins/reconcile",
   pluginsOverview: "plugins/overview",
   pluginsUninstall: "plugins/uninstall",
   pluginsRestoreBuiltin: "plugins/restoreBuiltin",

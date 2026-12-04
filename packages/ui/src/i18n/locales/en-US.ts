@@ -2569,6 +2569,10 @@ const enUS: Record<string, string> = {
   "settings.extensions.install.success":
     "Installed extension plugin {plugin}; it stays disabled until you enable it",
   "settings.extensions.install.failed": "Failed to install extension plugin",
+  "settings.extensions.upgrade": "Upgrade (choose new version directory)",
+  "settings.extensions.upgrade.success":
+    "Upgraded extension plugin {plugin} to v{version}; state and data kept",
+  "settings.extensions.upgrade.failed": "Failed to upgrade extension plugin {plugin}",
   "settings.extensions.description":
     "Code extension plugins discovered from the extensions directory (tools / ui declarations), disabled by default. Dropping a plugin directory into extensions/ installs it.",
   "settings.extensions.empty":
@@ -2589,13 +2593,16 @@ const enUS: Record<string, string> = {
   "extensionPanels.dockToggle": "Toggle plugin: {plugin}",
   "extensionPanels.followGlobal": "Follow global settings",
   "extensionPanels.partsSection": "Interface parts",
-  "extensionPanels.partsSectionHint": "Which parts show by default; adjust per session from the top Dock.",
+  "extensionPanels.partsSectionHint":
+    "Which parts show by default; adjust per session from the top Dock.",
   "extensionPanels.dockParts": "Parts of {plugin}",
   "extensionPanels.location.session-left-rail": "Left of conversation",
   "extensionPanels.location.session-right-rail": "Right of conversation",
   "extensionPanels.location.composer-strip": "Bubble above composer",
   "extensionPanels.location.draft-capsule": "New task · under greeting",
   "extensionPanels.location.draft-shortcut": "New task · under composer",
+  "extensionPanels.location.floating": "Floating window",
+  "extensionPanels.floatingToggleCollapse": "Collapse / expand floating window",
   "extensionPanels.location.side-pane": "Side pane",
   "extensionPanels.location.settings-section": "Extensions settings page",
   "extensionPanels.location.sidebar-item": "Sidebar nav item",
@@ -2617,7 +2624,7 @@ const enUS: Record<string, string> = {
   "settings.plugins.remoteSync.enabled": "Enabled",
   "settings.plugins.remoteSync.disabled": "Disabled",
   "settings.plugins.remoteSync.progress": "Synced {count}/{total}",
-  "settings.plugins.remoteSync.action": "Sync enabled states",
+  "settings.plugins.remoteSync.action": "Sync extension plugins and states",
   "settings.plugins.remoteSync.title": "Sync Plugins to remote target",
   "settings.mcp.remoteContext": "Current remote workspace: {target}",
   "settings.mcp.plugin.active": "Built-in",

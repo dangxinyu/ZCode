@@ -108,6 +108,73 @@
 >       - 视口上限不再用 JS 读 `innerHeight`：首帧视口可能未就绪且其后变化不触发重渲染，
 >         JS 算出的上限会卡在首帧值并把记忆值永久裁小（实测 540 → 240）。上限改由 CSS
 >         `max-height: max(240px, 60vh)` 实时套用，记忆值始终是用户拖出来的原值。
+>   18. **分隔线的视觉与命中范围分离**（用户反馈「线短一点，判定范围宽一点」）：视线收成
+>       右侧一小段（32px，贴着折叠 / 归档图标那一列），通栏 1px 看起来像区块分割线、过重；
+>       命中区仍横贯整行，高度 8px → 16px（负外边距抵掉一半，上下各只外扩 2px，几乎不占额外布局高度）。
+>       语义不变：仍是 `role="separator"`，键盘 ↑/↓ 与拖动行为同上。
+>   19. **导航区底边渐隐**（用户反馈「线的上边界做模糊透明」）：导航区改用现成的
+>       `ScrollFadeViewport`——线下方还有被截住的条目时，底部 24px 用 mask 渐隐到透明；
+>   20. **新建任务页悬浮窗槽位 `draft-floating`**（用户需求：便签只出现在新建任务页、位置自定、
+>       可随意拖动；拍板：允许多个堆叠、支持拉伸大小、不考虑手机）：
+>       - 清单：`location: "draft-floating"` 且 `scope` 必须显式为 `draft`（缺省 = always，拒载；
+>         与 layout 相同的 fail-closed 策略）。`layout` 在此槽位声明即拒载。
+>       - 宿主：`ExtensionDraftFloatingLayer` 以绝对定位叠在会话区之上（不占布局，portal 无需——
+>         SessionPane 根节点即 relative 容器），层级低于拖放遮罩（z-30 < z-50；输入框卡片是 z-20，必须高于它，否则便签下半截点不到）。
+>       - 窗口壳归宿主：标题栏（logo + 部件名 + 折叠按钮）是拖动把手；右缘、下缘、右下角三个把手拉伸；
+>         最小 200×140，缺省 320×240。点击窗口任意处置顶（后点者在上）。
+>       - 拖动 / 拉伸期间 iframe 不接收指针事件（沙箱 iframe 会吞掉指针，进入即断拖），
+>         用宿主侧覆盖层挡住；`setPointerCapture` 在把手上，指针离开窗口仍持续。
+>       - 位置 / 尺寸按「插件::部件」记入 localStorage（`zcode-extension-panel-draft-floating`，
+>         全局而非按工作区）；渲染时按容器尺寸夹回可视范围，拖不丢。
+>       - 缺省位置：容器右上角起、按顺序阶梯错开 24px，避开居中的问候语与输入框。
+>       - 折叠只剩标题栏；关闭走全局开关（设置 → 扩展插件 → 界面部件），会话层不管草稿页。
+>   21. **悬浮窗的无边框多实例**（用户需求：便签点一次出一张、可以有很多张，且要像一张纸
+>       而不是带宿主标题栏的窗口）：
+>       - 清单 `appearance: "bare"`（词表 `window`（缺省）/ `bare`，仅 `draft-floating` 可声明，
+>         其他槽位声明即拒载）：宿主不画标题栏 / 边框 / 阴影 / 拉伸把手，也不自动出现；
+>         实例完全由插件通过桥创建。
+>       - 桥新增三个方法，均需 `panel-control` 权限，且只能作用于**本插件**的 bare 悬浮部件：
+>         `host/floating-open {panelId, width, height, id?}` → `{id}`（id 已存在则原样返回）；
+>         `host/floating-close {id}`；`host/floating-move {id, dx, dy}`（相对位移：面板不知道自己的绝对坐标；宿主立即生效，
+>         渲染时按容器夹取，落盘合并 200ms）；`host/floating-resize {id, dw, dh}`（尺寸增量，
+>         48px ~ 2400px，同样立即生效；`anchor` 指定被拖动的角 se / sw / ne / nw（缺省 se），从左 / 上边缘拉时
+>         宿主同步平移、对角不动）；`host/floating-focus {id}` 置顶（只提高该实例的层级，**不调 DOM 顺序**——iframe 被重新插入
+>         文档会重新加载；面板内的
+>         指针事件传不到宿主文档，置顶只能走桥）。
+>         bare 部件未在当前草稿页挂载（被全局关闭 / 非草稿视图）时 open 报 bad-request。
+>       - 实例文档的 `host-info` 多带 `instanceId`，面板据此读取自己的内容（plugin-data 自管）。
+>       - 新实例缺省出现在会话区**左上角**（16,16），多个按 24px 阶梯错开；拖动由插件在自己的
+>         iframe 内用 Pointer Capture 驱动，逐帧调 `host/floating-move`——指针不会离开 iframe
+>         文档，天然没有「鼠标进入 iframe 断拖」问题。
+>       - 实例列表与位置按「工作区::插件::部件」记入 localStorage
+>         （`zcode-extension-panel-floating-instances`）；plugin-data 本就按工作区存，内容与便签
+>         实例同生命周期。落盘经去抖存储（200ms）：拖动每帧都要立即反映到界面，但不能每帧
+>         写 localStorage。窗口型悬浮窗（第 20 条）行为不变。
+>   22. **悬浮窗进会话 + 改名 `floating`**（用户需求「同样的方式放到会话里」；拍板「新建任务是
+>       全局的，会话内是会话级别的，不一样」）：
+>       - 槽位由 `draft-floating` 改名为 `floating`（未发布，仅测试插件引用）；去掉「scope 必须为
+>         draft」的拒载规则。它是唯一两个页面共用的槽位，**scope 在这里才有实际意义**（其他槽位靠
+>         各自的宿主只在对应页面渲染来区分）：draft = 只在新建任务页；session = 只在会话内；
+>         always = 两边都有。宿主 `selectFloatingPanelsForView` 按当前视图过滤。
+>       - 归属（`extensionFloatingOwnerKey`）：新建任务页 = 工作区（全局一份，同工作区所有会话
+>         共用）；会话内 = 工作区 + 会话（会话级一份）。两边实例列表互不相干，桥的
+>         open / close / move / resize / focus 只作用于调用方所在的那一份。
+>       - 宿主渲染 `ExtensionFloatingLayer` 于两种视图（SessionPane 根节点），传 `sessionId` 区分。
+>         入口面板要开哪一份由容器的 `floatingSessionId` 决定：会话内入口（composer-strip）传会话 id，
+>         新建任务页入口不传。从新建任务发送进入会话时同一层连续存在，不闪。
+>       - 内容（plugin-data）仍按工作区存，实例 id 全局唯一，不会串。
+>   23. **会话里的悬浮部件归会话层开关**（用户反馈「这个插件没有做会话级别的悬浮展示开关，
+>       现在与新建任务共用一个了」）：`floating` 加入 `EXTENSION_SESSION_PANEL_LOCATIONS`。
+>       会话内：进顶部 Dock 的悬停部件面板，可按会话单独开 / 关，裁决与左右轨 / 输入框气泡
+>       同一规则（`extensionFloatingVisibility.resolveVisibleFloatingPanels`：会话覆盖优先于全局
+>       基线）。新建任务页没有会话层：仍只看全局开关。Dock 只在 `sessionId` 非空时纳入悬浮部件
+>       （否则会写出一个新建任务页永远不读的「草稿会话层」）。
+>   24. **悬浮部件被关闭时新建实例的明确提示**（用户反馈：关着悬浮窗点新建，报错里全是内部
+>       存储键）。桥错误码新增 `not-mounted`：`host/floating-open` 的目标部件没挂载在当前页面
+>       （被开关关闭 / 不属于这个视图或工作区）时回这个码，消息不再带内部键；其余失败仍是
+>       `internal`。面板按 `error.code` 给出可操作的提示（去哪里打开开关）。
+>       - 滚到底 / 没有溢出时不加遮罩。用 mask 而非盖一层底色渐变：不依赖侧栏底色变量，
+>       亮暗主题与背景图下都成立。拖动起点高度不受影响（ref 仍是滚动节点本身）。
 
 ## 背景与问题
 

@@ -34,6 +34,12 @@ export interface ZCodeAgentInstallPluginParams extends ZCodeAgentWorkspaceTarget
   sourcePath: string;
 }
 
+/** 区块 4：扩展插件目录升级（spec bootstrap/specs/plugin-lifecycle.md L6）。 */
+export interface ZCodeAgentUpgradePluginParams extends ZCodeAgentInstallPluginParams {
+  /** 已安装的扩展插件 id（`<name>@extension`），须与源清单 name 对应。 */
+  pluginId: string;
+}
+
 export interface ZCodeAgentRestoreBuiltinPluginParams extends ZCodeAgentWorkspaceTarget {
   pluginId: string;
 }

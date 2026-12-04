@@ -59,6 +59,8 @@ import {
   getPluginPanelData,
   getPluginsOverview,
   installPlugin,
+  reconcilePlugins,
+  upgradePlugin,
   listPlugins,
   resetPluginConfig,
   restoreBuiltinPlugin,
@@ -689,6 +691,10 @@ export class ZCodeProtocolAgentServer {
         return { independentPlanState: true };
       case zcodeProtocolMethods.pluginsInstall:
         return await installPlugin(this.context, request.params);
+      case zcodeProtocolMethods.pluginsUpgrade:
+        return await upgradePlugin(this.context, request.params);
+      case zcodeProtocolMethods.pluginsReconcile:
+        return await reconcilePlugins(this.context, request.params);
       case zcodeProtocolMethods.pluginsUninstall:
         return await uninstallPlugin(this.context, request.params);
       case zcodeProtocolMethods.pluginsRestoreBuiltin:

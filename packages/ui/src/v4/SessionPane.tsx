@@ -288,6 +288,7 @@ import {
 } from "@/lib/conversationSelectionReference.js";
 import { ExtensionComposerStrip } from "@/extensionPanels/ExtensionComposerStrip.js";
 import { ExtensionDraftShortcutRow } from "@/extensionPanels/ExtensionDraftEntries.js";
+import { ExtensionFloatingLayer } from "@/extensionPanels/ExtensionFloatingLayer.js";
 
 export interface SessionPaneProps {
   paneId: string;
@@ -4929,6 +4930,16 @@ export function SessionPane({
       onDrop={effectiveDropTargetController?.onDrop}
       className="relative flex h-full min-h-0 flex-col"
     >
+      {/* 区块 3：floating 插件槽位——悬浮小窗（新建任务页全局、会话内会话级），叠在界面之上、可拖动可拉伸。
+          绝对定位不占布局；根节点（relative）即定位容器，必须是它的直接子节点。 */}
+      {workspacePath ? (
+        <ExtensionFloatingLayer
+          workspacePath={workspacePath}
+          workspaceIdentity={workspaceIdentity}
+          // 新建任务页：全局一份；会话内：会话级一份（两边各管各的）。
+          sessionId={isDraft ? null : sessionId}
+        />
+      ) : null}
       {effectiveDropTargetController?.active ? (
         <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-accent/55 backdrop-blur-sm">
           <div className="flex items-center gap-2 rounded-full border border-border bg-accent px-4 py-2 text-ui-base text-foreground shadow-sm">

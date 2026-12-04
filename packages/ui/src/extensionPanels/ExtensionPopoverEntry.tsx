@@ -39,6 +39,7 @@ export function ExtensionPopoverEntry({
   workspacePath,
   workspaceIdentity,
   pluginService,
+  floatingSessionId,
   delayIndex = 0,
 }: {
   item: ExtensionPanelProjection;
@@ -47,6 +48,8 @@ export function ExtensionPopoverEntry({
   workspacePath: string;
   workspaceIdentity?: string;
   pluginService: IPluginManagementService;
+  /** 会话内入口必须传：悬浮实例在会话里是会话级的。 */
+  floatingSessionId?: string | null;
   /** 快捷入口芯片的瀑布入场延迟序号（跟随官方芯片的节奏）。 */
   delayIndex?: number;
 }) {
@@ -121,6 +124,9 @@ export function ExtensionPopoverEntry({
             workspacePath={workspacePath}
             workspaceIdentity={workspaceIdentity}
             pluginService={pluginService}
+            floatingSessionId={floatingSessionId}
+            // 面板可主动关掉这个小窗（桥的 host/close-panel，如选择页选完即关）。
+            onClose={() => setOpen(false)}
           />
         </PopoverContent>
       ) : null}
