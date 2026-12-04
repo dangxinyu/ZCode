@@ -17,6 +17,11 @@ import {
 // 上述旧协议 client/server 组删除时，本文件整体删除。
 // 注：外部零消费 schema 多为存活 schema 联合的内部依赖，随宿主文件一起处理，勿单删。
 import { bashOutputDisplaySchema } from "../bash-output-display.js";
+import {
+  EXTENSION_PANEL_APPEARANCES,
+  EXTENSION_PANEL_LAYOUTS,
+  EXTENSION_PANEL_SCOPES,
+} from "../plugin-panel-protocol.js";
 // 后台详情共享精简的只读响应 schema，不携带命令或计时元数据。
 export * from "../background-bash-output.js";
 import { executionOutputPreviewSchema } from "../execution-output-preview.js";
@@ -184,7 +189,10 @@ const zcodeCreateWorkflowCausalityGraphDisplaySchema = z
             lane: z.string().min(1).max(64),
             steps: z.array(z.string().min(1).max(64)).min(1).max(64),
             member: z
-              .object({ index: z.number().int().nonnegative(), of: z.number().int().positive() })
+              .object({
+                index: z.number().int().nonnegative(),
+                of: z.number().int().positive(),
+              })
               .strict()
               .optional(),
             many: z.literal(true).optional(),
@@ -195,7 +203,9 @@ const zcodeCreateWorkflowCausalityGraphDisplaySchema = z
     handoffs: z
       .array(
         zcodeWorkflowEdgeSchema
-          .extend({ types: z.array(z.string().min(1).max(128)).min(1).max(8).optional() })
+          .extend({
+            types: z.array(z.string().min(1).max(128)).min(1).max(8).optional(),
+          })
           .strict(),
       )
       .max(256),
@@ -361,7 +371,10 @@ export const zcodeStorageStartupStateSchema = z
   .strict()
   .superRefine((state, context) => {
     if (state.phase === "failed" && !state.errorCode)
-      context.addIssue({ code: "custom", message: "failed requires errorCode" });
+      context.addIssue({
+        code: "custom",
+        message: "failed requires errorCode",
+      });
   });
 export type ZCodeStorageStartupState = z.infer<typeof zcodeStorageStartupStateSchema>;
 
@@ -2139,6 +2152,25 @@ export const zcodeWorkspaceCancelGenerateTextResultSchema = z
   .object({ operationId: nonEmptyString, cancelled: z.boolean() })
   .strict();
 
+// 一次性 embedding 通道（spec: feature-knowledge.md 语义向量层）：复用 provider 鉴权/base，
+// selection.modelId 为 embedding 模型名（不必是注册 chat 模型），texts 批量分块。
+export const zcodeWorkspaceEmbedTextParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    selection: modelSelectionSchema,
+    texts: z.array(z.string()).min(1),
+    operationId: nonEmptyString.optional(),
+  })
+  .strict();
+export const zcodeWorkspaceEmbedTextResultSchema = z
+  .object({
+    vectors: z.array(z.array(z.number())),
+    model: z.string(),
+  })
+  .strict();
+export type ZCodeWorkspaceEmbedTextParams = z.infer<typeof zcodeWorkspaceEmbedTextParamsSchema>;
+export type ZCodeWorkspaceEmbedTextResult = z.infer<typeof zcodeWorkspaceEmbedTextResultSchema>;
+
 export const zcodeProviderTestModelConnectivityParamsSchema = z
   .object({
     workspace: zcodeWorkspaceRefSchema,
@@ -2522,9 +2554,18 @@ export const zcodePluginUserConfigOptionSchema = z
   .strict();
 export type ZCodePluginUserConfigOption = z.infer<typeof zcodePluginUserConfigOptionSchema>;
 
-// 组件类型与详情弹窗/市场详情共用的分组顺序保持一致：agent / command / skill / hook / mcp。
+// 组件类型与详情弹窗共用的分组顺序保持一致：agent / command / skill / hook / ui / mcp / tool。
+// `ui` / `tool` 来自清单的扩展声明段（manifest.ui / manifest.tools），区块 1 只声明、不接运行时。
 // 注意：这三个 schema 必须定义在 zcodePluginInfoSchema 之前，因为后者（.strict()）的 components 字段引用了它们。
-export const zcodePluginComponentKindSchema = z.enum(["agent", "command", "skill", "hook", "mcp"]);
+export const zcodePluginComponentKindSchema = z.enum([
+  "agent",
+  "command",
+  "skill",
+  "hook",
+  "ui",
+  "mcp",
+  "tool",
+]);
 export type ZCodePluginComponentKind = z.infer<typeof zcodePluginComponentKindSchema>;
 
 export const zcodePluginComponentItemSchema = z
@@ -2541,6 +2582,30 @@ export const zcodePluginComponentGroupSchema = z
   })
   .strict();
 export type ZCodePluginComponentGroup = z.infer<typeof zcodePluginComponentGroupSchema>;
+
+// 区块 3：`manifest.ui.panels[]` 的可序列化投影（镜像 contracts PluginUiPanelDeclaration）。
+// permissions 保持字符串数组——词表裁决在挂载运行时（UI 宿主），协议层不做词表校验（U3-14）。
+export const zcodePluginUiPanelSchema = z
+  .object({
+    id: nonEmptyString,
+    title: nonEmptyString,
+    titleI18n: z.record(z.string(), z.string()).optional(),
+    location: nonEmptyString,
+    permissions: z.array(z.string()).optional(),
+    // 图标入口槽位（sidebar-item / header-action）的宿主内置图标 id；词表外由 UI 回退。
+    icon: nonEmptyString.optional(),
+    // 展示范围（EXTENSION_PANEL_SCOPES 词表）：always（缺省）/ session / draft。
+    scope: z.enum(EXTENSION_PANEL_SCOPES).optional(),
+    // 排布（EXTENSION_PANEL_LAYOUTS 词表）：stack 可并排（缺省）/ exclusive 独占该槽位。
+    layout: z.enum(EXTENSION_PANEL_LAYOUTS).optional(),
+    // 外观（EXTENSION_PANEL_APPEARANCES 词表）：window 带宿主外壳（缺省）/ bare 无边框多实例。
+    appearance: z.enum(EXTENSION_PANEL_APPEARANCES).optional(),
+    // 面板内容入口（插件根内相对路径）：UI 宿主据此构造 zcode-ext-panel:// 源或
+    // panelAsset/get 请求（spec U3-3）。
+    entry: nonEmptyString,
+  })
+  .strict();
+export type ZCodePluginUiPanel = z.infer<typeof zcodePluginUiPanelSchema>;
 
 export const zcodePluginInfoSchema = z
   .object({
@@ -2561,6 +2626,15 @@ export const zcodePluginInfoSchema = z
     // 权威组件清单（名称 + 可选描述），由 CLI 对插件根目录枚举得出，与启用态无关。
     // 详情 UI 直接展示，取代旧的「数量取协议、名称靠 UI 侧 join」脆弱方案。optional 兼容旧 payload。
     components: z.array(zcodePluginComponentGroupSchema).optional(),
+    // 区块 3：ui 声明段投影随 list 下发；沙箱挂载与桥能力裁决在 UI 宿主（U3-14）。optional 兼容旧 payload。
+    ui: z
+      .object({
+        panels: z.array(zcodePluginUiPanelSchema),
+        // 插件 logo（插件根内的图片相对路径）：Dock 图标位与设置页展示。
+        logo: nonEmptyString.optional(),
+      })
+      .strict()
+      .optional(),
     declaredMcpServerNames: z.array(z.string()).optional(),
     hostMcpServerNames: z.array(z.string()).optional(),
     mcpServerNames: z.array(z.string()),
@@ -2600,6 +2674,59 @@ export const zcodePluginsListResultSchema = z
   })
   .strict();
 export type ZCodePluginsListResult = z.infer<typeof zcodePluginsListResultSchema>;
+
+// ── 区块 3：扩展面板桥（spec: packages/ui/specs/plugin-ui-sandbox.md）──
+
+// plugins/panelAsset/get：Web / 手机 Web 端面板内容源（桌面走 zcode-ext-panel:// 授权协议）。
+// 服务端校验：插件根内路径 + MIME 白名单 + 单资源 2MB 上限（U3-3）。
+export const zcodePluginsPanelAssetGetParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    path: nonEmptyString,
+  })
+  .strict();
+export const zcodePluginsPanelAssetGetResultSchema = z
+  .object({
+    contentBase64: z.string(),
+    mime: nonEmptyString,
+  })
+  .strict();
+export type ZCodePluginsPanelAssetGetParams = z.infer<typeof zcodePluginsPanelAssetGetParamsSchema>;
+export type ZCodePluginsPanelAssetGetResult = z.infer<typeof zcodePluginsPanelAssetGetResultSchema>;
+
+// plugins/panelData/get|set：面板唯一持久化（插件 dataPath 下 ui-panel.json，总量 ≤64KB，U3-11）。
+export const zcodePluginsPanelDataGetParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    key: nonEmptyString,
+  })
+  .strict();
+export const zcodePluginsPanelDataGetResultSchema = z
+  .object({
+    found: z.boolean(),
+    value: z.unknown().optional(),
+  })
+  .strict();
+export type ZCodePluginsPanelDataGetParams = z.infer<typeof zcodePluginsPanelDataGetParamsSchema>;
+export type ZCodePluginsPanelDataGetResult = z.infer<typeof zcodePluginsPanelDataGetResultSchema>;
+
+export const zcodePluginsPanelDataSetParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    key: nonEmptyString,
+    value: z.unknown(),
+  })
+  .strict();
+export const zcodePluginsPanelDataSetResultSchema = z
+  .object({
+    ok: z.boolean(),
+  })
+  .strict();
+export type ZCodePluginsPanelDataSetParams = z.infer<typeof zcodePluginsPanelDataSetParamsSchema>;
+export type ZCodePluginsPanelDataSetResult = z.infer<typeof zcodePluginsPanelDataSetResultSchema>;
 
 // ── Plugin 对话引用 catalog──
 // Session-scoped 只读投影：带 sessionId → 该 Session 创建时冻结的身份 catalog；
@@ -3064,29 +3191,6 @@ export type ZCodePluginsResolveSuggestedReferenceResult = z.infer<
   typeof zcodePluginsResolveSuggestedReferenceResultSchema
 >;
 
-export const zcodePluginMarketplaceSummarySchema = z
-  .object({
-    id: nonEmptyString,
-    name: nonEmptyString,
-    source: jsonObjectSchema,
-    description: z.string().optional(),
-    lastUpdated: z.string().optional(),
-    pluginCount: z.number().int().nonnegative(),
-    isOfficial: z.boolean().optional(),
-    // 目录顶层 featured 策展名单（商店「公开」分段 Featured 区）。
-    featured: z.array(z.string()).optional(),
-    refreshFailure: z
-      .object({
-        code: z.string(),
-        failedAt: z.string(),
-        message: z.string(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-export type ZCodePluginMarketplaceSummary = z.infer<typeof zcodePluginMarketplaceSummarySchema>;
-
 export const zcodeAvailablePluginSummarySchema = z
   .object({
     id: nonEmptyString,
@@ -3114,8 +3218,6 @@ export const zcodeInstalledPluginSummarySchema = z
     installedAt: z.string().optional(),
     componentTypes: z.array(z.string()).optional(),
     hookDetails: z.array(zcodePluginHookDetailSchema).optional(),
-    updateStatus: z.enum(["none", "update-available", "version-changed"]).optional(),
-    latestVersion: z.string().optional(),
     listing: zcodePluginStoreListingSchema.optional(),
   })
   .strict();
@@ -3129,8 +3231,7 @@ export const zcodePluginsOverviewParamsSchema = z
   .strict();
 export const zcodePluginsOverviewResultSchema = z
   .object({
-    marketplaces: z.array(zcodePluginMarketplaceSummarySchema),
-    availablePlugins: z.array(zcodeAvailablePluginSummarySchema),
+    // 市场订阅已下线：不再下发市场列表与可安装目录，只剩已安装、可恢复内置与诊断。
     installedPlugins: z.array(zcodeInstalledPluginSummarySchema),
     restorableBuiltins: z.array(zcodeAvailablePluginSummarySchema),
     diagnostics: z.array(zcodePluginDiagnosticSchema),
@@ -3144,66 +3245,6 @@ export const zcodePluginsOverviewResultSchema = z
   .strict();
 export type ZCodePluginsOverviewResult = z.infer<typeof zcodePluginsOverviewResultSchema>;
 
-export const zcodePluginsMarketplaceAddParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    source: nonEmptyString,
-    dryRun: z.boolean().optional(),
-    operationId: nonEmptyString.optional(),
-  })
-  .strict();
-export const zcodePluginsMarketplaceRemoveParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    marketplace: nonEmptyString,
-  })
-  .strict();
-export const zcodePluginsMarketplaceUpdateParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    marketplace: nonEmptyString.optional(),
-    operationId: nonEmptyString.optional(),
-  })
-  .strict();
-export const zcodePluginsMarketplaceMutationResultSchema = z
-  .object({
-    marketplace: zcodePluginMarketplaceSummarySchema.optional(),
-    marketplaces: z.array(zcodePluginMarketplaceSummarySchema).optional(),
-    diagnostics: z.array(zcodePluginDiagnosticSchema).optional(),
-  })
-  .strict();
-export type ZCodePluginsMarketplaceMutationResult = z.infer<
-  typeof zcodePluginsMarketplaceMutationResultSchema
->;
-
-export const zcodePluginsInstallParamsSchema = z
-  .object({
-    workspace: zcodeWorkspaceRefSchema,
-    pluginName: nonEmptyString,
-    marketplace: nonEmptyString,
-    scope: zcodePluginScopeSchema.optional(),
-    dryRun: z.boolean().optional(),
-    operationId: nonEmptyString.optional(),
-  })
-  .strict();
-export const zcodePluginsCancelOperationParamsSchema = z
-  .object({
-    operationId: nonEmptyString,
-  })
-  .strict();
-export type ZCodePluginsCancelOperationParams = z.infer<
-  typeof zcodePluginsCancelOperationParamsSchema
->;
-
-export const zcodePluginsCancelOperationResultSchema = z
-  .object({
-    operationId: nonEmptyString,
-    cancelled: z.boolean(),
-  })
-  .strict();
-export type ZCodePluginsCancelOperationResult = z.infer<
-  typeof zcodePluginsCancelOperationResultSchema
->;
 export const zcodePluginsUninstallParamsSchema = z
   .object({
     workspace: zcodeWorkspaceRefSchema,
@@ -3213,15 +3254,6 @@ export const zcodePluginsUninstallParamsSchema = z
     removeCache: z.boolean().optional(),
   })
   .strict();
-export const zcodePluginsInstallResultSchema = z
-  .object({
-    installedPlugins: z.array(zcodeInstalledPluginSummarySchema),
-    dependencyClosure: z.array(z.string()),
-    diagnostics: z.array(zcodePluginDiagnosticSchema),
-  })
-  .strict();
-export type ZCodePluginsInstallResult = z.infer<typeof zcodePluginsInstallResultSchema>;
-
 export const zcodePluginsUninstallResultSchema = z
   .object({
     removedPlugin: zcodeInstalledPluginSummarySchema.optional(),
@@ -3230,13 +3262,48 @@ export const zcodePluginsUninstallResultSchema = z
   .strict();
 export type ZCodePluginsUninstallResult = z.infer<typeof zcodePluginsUninstallResultSchema>;
 
-export const zcodePluginsUpdateParamsSchema = z
+// 扩展插件本地导入安装（spec plugin-manifest-extensions.md G 节，第 6 版）：
+// 与已下线的市场安装无关。sourcePath 是用户提供的插件目录绝对路径，宿主按发现同一管线
+// 校验清单后整目录复制进 extensions；安装后缺省停用。
+export const zcodePluginsInstallParamsSchema = z
   .object({
     workspace: zcodeWorkspaceRefSchema,
-    pluginId: nonEmptyString.optional(),
-    marketplace: nonEmptyString.optional(),
+    sourcePath: nonEmptyString,
   })
   .strict();
+export type ZCodePluginsInstallParams = z.infer<typeof zcodePluginsInstallParamsSchema>;
+export const zcodePluginsInstallResultSchema = z
+  .object({
+    // 安装被拒（清单非法 / 目标已存在等）时缺席，diagnostics 携带 error 级原因。
+    plugin: zcodePluginInfoSchema.optional(),
+    diagnostics: z.array(zcodePluginDiagnosticSchema),
+  })
+  .strict();
+export type ZCodePluginsInstallResult = z.infer<typeof zcodePluginsInstallResultSchema>;
+
+// 区块 4（spec apps/zcode-cli/packages/bootstrap/specs/plugin-lifecycle.md）：
+// plugins/upgrade = 用新源目录原子替换已安装扩展插件；pluginId 必须与源清单 name 对应。
+// 结果形状与 install 一致（被拒时 plugin 缺席，diagnostics 携带原因）。
+export const zcodePluginsUpgradeParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    sourcePath: nonEmptyString,
+  })
+  .strict();
+export type ZCodePluginsUpgradeParams = z.infer<typeof zcodePluginsUpgradeParamsSchema>;
+
+// plugins/reconcile = 请求会话进程重跑工具 loader 并对它持有的全部会话 reconcile 扩展工具。
+// 插件管理跑在独立管理进程，启停 / 安装 / 升级 / 卸载后由 services 把本请求扇出到各活跃会话进程。
+export const zcodePluginsReconcileParamsSchema = z
+  .object({ workspace: zcodeWorkspaceRefSchema })
+  .strict();
+export type ZCodePluginsReconcileParams = z.infer<typeof zcodePluginsReconcileParamsSchema>;
+export const zcodePluginsReconcileResultSchema = z
+  .object({ appliedSessions: z.number().int().nonnegative() })
+  .strict();
+export type ZCodePluginsReconcileResult = z.infer<typeof zcodePluginsReconcileResultSchema>;
+
 export const zcodePluginsRestoreBuiltinParamsSchema = z
   .object({
     workspace: zcodeWorkspaceRefSchema,
@@ -3285,7 +3352,6 @@ export const zcodePluginsValidateParamsSchema = z
     workspace: zcodeWorkspaceRefSchema,
     pluginName: nonEmptyString.optional(),
     marketplace: nonEmptyString.optional(),
-    source: nonEmptyString.optional(),
   })
   .strict();
 export const zcodePluginsValidateResultSchema = z
@@ -3687,7 +3753,12 @@ export const zcodeOrchestrationPlanNodeSchema = z
     reuseChildTaskId: z.string().nullable().optional(),
     /** 画布布局（用户拖动/缩放的自由布局持久化；缺省 = 自动分层布局）。 */
     layout: z
-      .object({ x: z.number(), y: z.number(), w: z.number().optional(), h: z.number().optional() })
+      .object({
+        x: z.number(),
+        y: z.number(),
+        w: z.number().optional(),
+        h: z.number().optional(),
+      })
       .optional(),
   })
   .strict();
@@ -3739,6 +3810,10 @@ export const ORCHESTRATION_PLANS_CHANGED_BROADCAST_CHANNEL = "orchestration:plan
  * 树下的新子任务要等手动刷新才出现（用户需求 2026-11-20）。payload 含 orchestrationTaskId
  * 与 workspace 定位。 */
 export const ORCHESTRATION_CHILDREN_CHANGED_BROADCAST_CHANNEL = "orchestration:children-changed";
+
+/** 功能点知识库变更广播：提案落库 / 提交 / 拒绝后发送，跨窗口 bump 刷新串号。
+ * payload 含 revision 与 reason（proposed|committed|rejected）。 */
+export const FEATURE_KNOWLEDGE_CHANGED_BROADCAST_CHANNEL = "feature-knowledge:changed";
 
 export const zcodeOrchestrationProposePlanParamsSchema = z
   .object({
@@ -3915,6 +3990,161 @@ export const zcodeOffPeakListResultSchema = z
   .strict();
 export type ZCodeOffPeakListProtocolResult = z.infer<typeof zcodeOffPeakListResultSchema>;
 
+// ---- 功能点知识库（featureKnowledge）反向请求协议 ----
+// CLI 工具 SearchFeatures/ReadFeatureDoc/ProposeFeatureUpdate 经此请求 host 域执行；
+// 功能点状态唯一写入者在 host featureKnowledgeService（spec: packages/services/specs/feature-knowledge.md）。
+// 知识库是跨 workspace 全局库，search/read 不需 workspace 定位；propose 携 sessionId/traceId 记来源。
+// commit/reject 仅 UI 人闸，不进本协议。
+export const zcodeFeatureAnchorProtocolSchema = z
+  .object({
+    repo: z.string().optional(),
+    paths: z.array(z.string()),
+    symbols: z.array(z.string()).optional(),
+  })
+  .strict();
+export const zcodeFeatureRelationProtocolSchema = z
+  .object({
+    toId: nonEmptyString,
+    kind: z.enum(["relates", "depends", "affects", "part_of"]),
+  })
+  .strict();
+export const zcodeFeatureSummaryProtocolSchema = z
+  .object({
+    id: nonEmptyString,
+    name: z.string(),
+    domain: z.string(),
+    aliases: z.array(z.string()),
+    anchors: z.array(zcodeFeatureAnchorProtocolSchema),
+    currentVersion: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
+    parentFeatureId: nonEmptyString.nullable().optional(),
+  })
+  .strict();
+export const zcodeFeatureProtocolSchema = zcodeFeatureSummaryProtocolSchema
+  .extend({ docMd: z.string(), createdAt: z.number().int().nonnegative() })
+  .strict();
+export const zcodeProposalSourceProtocolSchema = z
+  .object({
+    sessionId: z.string().optional(),
+    taskId: z.string().optional(),
+    workspaceKey: z.string().optional(),
+    traceId: z.string().optional(),
+    origin: z.enum(["session", "mcp"]).optional(),
+  })
+  .strict();
+export const zcodeFeatureVersionProtocolSchema = z
+  .object({
+    featureId: nonEmptyString,
+    version: z.number().int().nonnegative(),
+    docMd: z.string(),
+    changeSummary: z.string(),
+    source: zcodeProposalSourceProtocolSchema,
+    createdAt: z.number().int().nonnegative(),
+  })
+  .strict();
+export const zcodeFeatureSearchHitProtocolSchema = z
+  .object({
+    feature: zcodeFeatureSummaryProtocolSchema,
+    layers: z.array(z.enum(["lexical", "alias", "anchor", "vector"])),
+    score: z.number(),
+  })
+  .strict();
+
+export const zcodeFeatureKnowledgeSearchParamsSchema = z
+  .object({
+    query: z.string(),
+    limit: z.number().int().positive().optional(),
+    // usage 记录（spec）：sessionId 在场 host 记一条调用；tool=recall 标记自动召回（仅命中记录）。
+    sessionId: nonEmptyString.optional(),
+    tool: z.enum(["search", "recall"]).optional(),
+  })
+  .strict();
+export type ZCodeFeatureKnowledgeSearchProtocolParams = z.infer<
+  typeof zcodeFeatureKnowledgeSearchParamsSchema
+>;
+export const zcodeFeatureKnowledgeSearchResultSchema = z
+  .object({
+    hits: z.array(zcodeFeatureSearchHitProtocolSchema),
+    semanticEnabled: z.boolean(),
+  })
+  .strict();
+export type ZCodeFeatureKnowledgeSearchProtocolResult = z.infer<
+  typeof zcodeFeatureKnowledgeSearchResultSchema
+>;
+
+export const zcodeFeatureKnowledgeReadParamsSchema = z
+  .object({ featureId: nonEmptyString, sessionId: nonEmptyString.optional() })
+  .strict();
+export type ZCodeFeatureKnowledgeReadProtocolParams = z.infer<
+  typeof zcodeFeatureKnowledgeReadParamsSchema
+>;
+export const zcodeFeatureKnowledgeReadResultSchema = z
+  .object({
+    feature: zcodeFeatureProtocolSchema.nullable(),
+    versions: z.array(zcodeFeatureVersionProtocolSchema),
+    relations: z.array(zcodeFeatureRelationProtocolSchema),
+  })
+  .strict();
+export type ZCodeFeatureKnowledgeReadProtocolResult = z.infer<
+  typeof zcodeFeatureKnowledgeReadResultSchema
+>;
+
+export const zcodeFeatureKnowledgeProposeParamsSchema = z
+  .object({
+    sessionId: nonEmptyString.optional(),
+    featureId: nonEmptyString.optional(),
+    proposedName: z.string().optional(),
+    proposedAliases: z.array(z.string()).optional(),
+    proposedDomain: z.string().optional(),
+    proposedAnchors: z.array(zcodeFeatureAnchorProtocolSchema).optional(),
+    proposedRelations: z.array(zcodeFeatureRelationProtocolSchema).optional(),
+    proposedParentName: z.string().optional(),
+    docMd: nonEmptyString,
+    changeSummary: z.string().optional(),
+    traceId: nonEmptyString.optional(),
+  })
+  .strict();
+export type ZCodeFeatureKnowledgeProposeProtocolParams = z.infer<
+  typeof zcodeFeatureKnowledgeProposeParamsSchema
+>;
+export const zcodeFeatureKnowledgeProposeResultSchema = z
+  .object({
+    proposalId: nonEmptyString,
+    status: z.enum(["pending", "committed", "rejected"]),
+    featureId: nonEmptyString.nullable(),
+  })
+  .strict();
+export type ZCodeFeatureKnowledgeProposeProtocolResult = z.infer<
+  typeof zcodeFeatureKnowledgeProposeResultSchema
+>;
+
+// 知识库调用记录查询（底部知识库胶囊数据源）：按会话 id 集合返回 usage 行。
+// featureId/featureName 为 additive optional（migration 0006）：read/propose 带目标功能点，
+// search 与旧 host 记录缺省/null，读侧兼容。
+export const zcodeFeatureKnowledgeUsageRowSchema = z
+  .object({
+    id: nonEmptyString,
+    sessionId: nonEmptyString,
+    workspaceKey: z.string(),
+    tool: z.enum(["search", "read", "propose", "recall"]),
+    createdAt: z.number().int().nonnegative(),
+    featureId: nonEmptyString.nullable().optional(),
+    featureName: z.string().nullable().optional(),
+  })
+  .strict();
+export const zcodeFeatureKnowledgeListUsageParamsSchema = z
+  .object({ sessionIds: z.array(nonEmptyString).min(1).max(64) })
+  .strict();
+export type ZCodeFeatureKnowledgeListUsageProtocolParams = z.infer<
+  typeof zcodeFeatureKnowledgeListUsageParamsSchema
+>;
+export const zcodeFeatureKnowledgeListUsageResultSchema = z
+  .object({ usage: z.array(zcodeFeatureKnowledgeUsageRowSchema) })
+  .strict();
+export type ZCodeFeatureKnowledgeListUsageProtocolResult = z.infer<
+  typeof zcodeFeatureKnowledgeListUsageResultSchema
+>;
+
 export const zcodeProtocolMethods = {
   runtimeCapabilities: "runtime/capabilities",
   computerUseOperationEvent: "computer-use/operation-event",
@@ -3967,6 +4197,7 @@ export const zcodeProtocolMethods = {
   // （commit message），待 v4 workspace 查询/命令面覆盖后移除。
   workspaceGenerateText: "workspace/generateText",
   workspaceCancelGenerateText: "workspace/cancelGenerateText",
+  workspaceEmbedText: "workspace/embedText",
   providerTestModelConnectivity: "provider/testModelConnectivity",
   mcpList: "mcp/list",
   pluginsList: "plugins/list",
@@ -3983,19 +4214,20 @@ export const zcodeProtocolMethods = {
   workflowsMove: "workflows/move",
   pluginsResolveSuggestedReference: "plugins/resolveSuggestedReference",
   pluginsSetEnabled: "plugins/setEnabled",
-  pluginsOverview: "plugins/overview",
-  pluginsMarketplaceAdd: "plugins/marketplace/add",
-  pluginsMarketplaceRemove: "plugins/marketplace/remove",
-  pluginsMarketplaceUpdate: "plugins/marketplace/update",
   pluginsInstall: "plugins/install",
-  pluginsCancelOperation: "plugins/cancelOperation",
+  pluginsUpgrade: "plugins/upgrade",
+  pluginsReconcile: "plugins/reconcile",
+  pluginsOverview: "plugins/overview",
   pluginsUninstall: "plugins/uninstall",
-  pluginsUpdate: "plugins/update",
   pluginsRestoreBuiltin: "plugins/restoreBuiltin",
   pluginsConfigure: "plugins/configure",
   pluginsResetConfig: "plugins/resetConfig",
   pluginsValidate: "plugins/validate",
   pluginsDescribe: "plugins/describe",
+  // 区块 3：扩展面板沙箱内容源与面板数据（spec U3-3 / U3-11）。
+  pluginsPanelAssetGet: "plugins/panelAsset/get",
+  pluginsPanelDataGet: "plugins/panelData/get",
+  pluginsPanelDataSet: "plugins/panelData/set",
   automationCreate: "automation/create",
   automationUpdate: "automation/update",
   automationCheckTaskBinding: "automation/checkTaskBinding",
@@ -4014,6 +4246,11 @@ export const zcodeProtocolMethods = {
   orchestrationSelectPlan: "orchestration/selectPlan",
   orchestrationMarkPlanNodesStale: "orchestration/markPlanNodesStale",
   orchestrationBindPlanNodes: "orchestration/bindPlanNodes",
+  // 功能点知识库检索/读取/提案：与 orchestration 同模式的独立方法族（spec: feature-knowledge.md）。
+  featureKnowledgeSearch: "featureKnowledge/search",
+  featureKnowledgeRead: "featureKnowledge/read",
+  featureKnowledgePropose: "featureKnowledge/propose",
+  featureKnowledgeListUsage: "featureKnowledge/listUsage",
   // @deprecated：host 消费已清零（zcodeAgentService 改走 v4/usage/stats）。
   // 仅剩 CLI server 的 wire 兼容 case；随旧词整体删除时一并移除。
   usageStats: "usage/stats",
@@ -4070,14 +4307,23 @@ export const zcodeStoragePreparationFrameSchema = z.discriminatedUnion("method",
     })
     .strict(),
   z
-    .object({ method: z.literal("startup/storagePrepared"), params: z.object({}).strict() })
+    .object({
+      method: z.literal("startup/storagePrepared"),
+      params: z.object({}).strict(),
+    })
     .strict(),
   z
-    .object({ method: z.literal("startup/storageState"), params: zcodeStorageStartupStateSchema })
+    .object({
+      method: z.literal("startup/storageState"),
+      params: zcodeStorageStartupStateSchema,
+    })
     .strict(),
 ]);
 export const zcodeStoragePathReadySchema = z
-  .object({ method: z.literal("startup/storagePathReady"), reuse: z.boolean().optional() })
+  .object({
+    method: z.literal("startup/storagePathReady"),
+    reuse: z.boolean().optional(),
+  })
   .strict();
 export * from "../localTtft.js";
 

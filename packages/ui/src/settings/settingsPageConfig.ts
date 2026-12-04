@@ -92,6 +92,12 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     groupId: "agentCapabilities",
   },
   {
+    id: "extensions",
+    icon: Package,
+    titleId: "settings.extensions.title",
+    groupId: "agentCapabilities",
+  },
+  {
     id: "mcp",
     icon: Cable,
     titleId: "settings.mcpTitle",

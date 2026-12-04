@@ -16,6 +16,7 @@ import { createPopplerPdfDocumentAdapter } from "@zcode/adapters/pdf";
 import { createNodeSessionMailboxAdapter } from "@zcode/adapters/mailbox";
 import { createNodeContextSourceAdapter } from "@zcode/adapters/context";
 import { createNodeSkillAdapter } from "@zcode/adapters/skills";
+import { loadExtensionToolRuntime } from "@zcode/adapters/plugins";
 import { createMcpAdapter } from "@zcode/adapters/mcp";
 import {
   AgentRuntime,
@@ -228,6 +229,14 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       modelSelectionOverrides: zcodeSubagentProfileOutcome.pluginAgentModelSelectionOverrides,
     }).profiles;
     const pluginRuntimeFeatures = resolvePluginRuntimeFeatures(pluginOutcome);
+    // 区块 2：扩展插件进程内工具（spec core/specs/plugin-in-process-tools.md E2-3）。
+    // App 构建期一次性加载并冻结 Port；诊断并入插件结果，随 plugins/list 透出。
+    // 失败只丢插件 + warning，不影响启动（loader 内部保证，不抛错）。
+    const extensionToolRuntime = await loadExtensionToolRuntime({
+      plugins: pluginOutcome.plugins,
+      logger,
+    });
+    pluginOutcome.diagnostics.push(...extensionToolRuntime.diagnostics);
     const builtInMcpServers = resolveBuiltInNodeReplMcpServers({
       pluginOutcome,
       workingDirectory,
@@ -778,6 +787,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             }))
           : undefined,
       mcpPort,
+      // 根会话运行时注入扩展工具端口；子代理不下放（可推翻决策 6，区块 4 可改）。
+      extensionToolPort: extensionToolRuntime.port,
       eventSink: options.eventSink,
       modelFactory,
       modelIoDir,
@@ -794,6 +805,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       automationPort: options.automationPort,
       offPeakPort: options.offPeakPort,
       orchestrationPort: options.orchestrationPort,
+      featureKnowledgePort: options.featureKnowledgePort,
       appVersion,
       traceContext,
     });

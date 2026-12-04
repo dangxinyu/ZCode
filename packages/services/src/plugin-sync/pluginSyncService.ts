@@ -1,19 +1,9 @@
-/* eslint-disable max-lines -- plugin 同步需要集中维护候选扫描、归档安全、远端判重和配置写入，拆分会增加远端同步回归面。 */
+/* eslint-disable max-lines -- plugin 同步需要集中维护候选扫描、归档安全、远端判重和配置读取，拆分会增加远端同步回归面。 */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import {
-  cp,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   PluginSyncCandidate,
   PluginSyncComponentType,
@@ -30,6 +20,19 @@ import {
 import { normalizePluginSyncRelativePath, resolvePluginSyncPathWithin } from "./pluginSyncPath.js";
 import { checkRemoteSyncDirectoriesWriteAccess } from "../remote-sync/remoteSyncWriteAccess.js";
 
+// 区块 4（spec apps/zcode-cli/packages/bootstrap/specs/plugin-lifecycle.md L16 / L17）：
+// plugin-sync 的同步对象改为**扩展插件**——内容（extensions/<name>/ 目录）与启停态。
+// 历史的 `plugins.dirs`（inline）与市场源镜像管线随市场下线一并删除；启停态不在导入侧
+// 写配置，由对话框经远端 `plugins/setEnabled` 写入（唯一配置写入口 + 热应用）。
+
+const EXTENSION_PLUGIN_MARKETPLACE = "extension";
+const DEFAULT_MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
+const PLUGIN_MANIFEST_RELATIVE_PATHS = [
+  [".zcode-plugin", "plugin.json"],
+  [".claude-plugin", "plugin.json"],
+  [".codex-plugin", "plugin.json"],
+] as const;
+
 interface PluginManifestInfo {
   name: string;
   pluginId: string;
@@ -38,48 +41,6 @@ interface PluginManifestInfo {
   componentTypes: PluginSyncComponentType[];
 }
 
-interface UserPluginConfigState {
-  dirs: string[];
-  enabledOverrides: Map<string, boolean>;
-}
-
-interface MarketplaceManifestInfo {
-  name: string;
-  description?: string;
-  pluginRoot?: string;
-  plugins: MarketplacePluginEntryInfo[];
-  raw: Record<string, unknown>;
-}
-
-interface MarketplacePluginEntryInfo {
-  name: string;
-  dependencies: string[];
-  raw: Record<string, unknown>;
-  source?: unknown;
-}
-
-interface MarketplaceSourceLoadResult {
-  manifest: MarketplaceManifestInfo;
-  sourceRoot?: string;
-}
-
-interface MarketplaceSourceMirrorEntry {
-  entry: MarketplacePluginEntryInfo;
-  mirroredSourcePath?: string;
-  mirroredSourceRelativePath?: string;
-}
-
-const INLINE_PLUGIN_MARKETPLACE = "inline";
-const DEFAULT_MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
-const USER_CONFIG_FILE_MODE = 0o600;
-const MARKETPLACE_SOURCE_ROOT_DIRECTORY = "marketplace-sources";
-const MIRRORED_MARKETPLACE_PLUGIN_ROOT = "plugins";
-const PLUGIN_MANIFEST_RELATIVE_PATHS = [
-  [".zcode-plugin", "plugin.json"],
-  [".claude-plugin", "plugin.json"],
-  [".codex-plugin", "plugin.json"],
-] as const;
-
 export function createPluginSyncService(options?: {
   maxArchiveBytes?: number;
 }): IPluginSyncService {
@@ -87,42 +48,25 @@ export function createPluginSyncService(options?: {
   return {
     async listLocalUserPluginCandidates() {
       return {
-        candidates: await collectLocalUserPluginCandidates(),
+        candidates: await collectLocalExtensionPluginCandidates(),
         maxArchiveBytes,
       };
     },
     async listRemoteUserPluginStatuses(params) {
-      const targetRoot = getUserZcodePluginRoot();
-      const existingPluginPathById = await collectConfiguredInlinePluginPathById();
+      const targetRoot = getExtensionPluginsRoot();
       return {
         statuses: params.plugins.map((plugin): PluginSyncRemoteStatus => {
           const directoryName = normalizePluginSyncRelativePath(plugin.directoryName);
           const pluginId = normalizePluginId(plugin.pluginId);
           const targetPath = resolvePluginSyncPathWithin(targetRoot, directoryName);
-          if (existsSync(targetPath)) {
-            return {
-              pluginId,
-              directoryName,
-              exists: true,
-              path: targetPath,
-              reason: "targetExists",
-            };
-          }
-          const existingPath = existingPluginPathById.get(normalizePluginIdKey(pluginId));
-          return existingPath
-            ? {
-                pluginId,
-                directoryName,
-                exists: true,
-                path: existingPath,
-                reason: "samePluginId",
-              }
+          return existsSync(targetPath)
+            ? { pluginId, directoryName, exists: true, path: targetPath, reason: "targetExists" }
             : { pluginId, directoryName, exists: false };
         }),
       };
     },
     async exportPluginsArchive(params) {
-      const candidates = await collectLocalUserPluginCandidates();
+      const candidates = await collectLocalExtensionPluginCandidates();
       const candidateById = new Map(candidates.map((candidate) => [candidate.id, candidate]));
       const selected = params.pluginIds.map((id) => {
         const candidate = candidateById.get(id);
@@ -138,7 +82,7 @@ export function createPluginSyncService(options?: {
       const archive = await createPluginSyncArchive({
         entries: await Promise.all(
           selected.map(async (candidate) => ({
-            sourcePath: await realpath(candidate.path),
+            sourcePath: await realpathCandidate(candidate.path),
             archivePath: candidate.directoryName,
           })),
         ),
@@ -147,9 +91,7 @@ export function createPluginSyncService(options?: {
             name: candidate.name,
             pluginId: candidate.pluginId,
             directoryName: candidate.directoryName,
-            ...(candidate.enabledOverride !== undefined
-              ? { enabled: candidate.enabledOverride }
-              : {}),
+            enabled: candidate.enabled,
           })),
         },
       });
@@ -166,20 +108,9 @@ export function createPluginSyncService(options?: {
           name: candidate.name,
           pluginId: candidate.pluginId,
           directoryName: candidate.directoryName,
-          ...(candidate.enabledOverride !== undefined
-            ? { enabled: candidate.enabledOverride }
-            : {}),
+          enabled: candidate.enabled,
         })),
       };
-    },
-    async exportMarketplaceSourceArchive(params) {
-      const result = await exportMarketplaceSourceArchiveInternal(params, maxArchiveBytes);
-      if (result.archive.byteLength > maxArchiveBytes) {
-        throw new Error(
-          `plugin marketplace source archive exceeds limit: ${result.archive.byteLength}/${maxArchiveBytes}`,
-        );
-      }
-      return result;
     },
     async importPluginsArchive(params) {
       if (params.overwrite) {
@@ -194,20 +125,9 @@ export function createPluginSyncService(options?: {
     },
     async checkRemoteUserPluginWriteAccess() {
       return checkRemoteSyncDirectoriesWriteAccess([
-        getUserZcodePluginRoot(),
+        getExtensionPluginsRoot(),
         dirname(getUserZcodeConfigPath()),
       ]);
-    },
-    async importMarketplaceSourceArchive(params) {
-      if (params.overwrite) {
-        throw new Error("plugin marketplace source overwrite is not supported");
-      }
-      if (params.archive.byteLength > maxArchiveBytes) {
-        throw new Error(
-          `plugin marketplace source archive exceeds limit: ${params.archive.byteLength}/${maxArchiveBytes}`,
-        );
-      }
-      return await importMarketplaceSourceArchiveInternal(params.archive, maxArchiveBytes);
     },
   };
 }
@@ -220,183 +140,53 @@ function getUserZcodeConfigPath(): string {
   return join(resolveUserHomeDir(), ".zcode", "cli", "config.json");
 }
 
-function getUserZcodePluginRoot(): string {
-  return join(resolveUserHomeDir(), ".zcode", "plugins");
+/** 扩展插件的发现目录（与 loader 的 `<pluginStorageRoot>/extensions/` 同一约定）。 */
+function getExtensionPluginsRoot(): string {
+  return join(resolveUserHomeDir(), ".zcode", "cli", "plugins", "extensions");
 }
 
-async function collectLocalUserPluginCandidates(): Promise<PluginSyncCandidate[]> {
-  const config = await readUserPluginConfigState();
-  const candidates: PluginSyncCandidate[] = [];
-  const seenRealpaths = new Set<string>();
-  const usedDirectoryNames = new Set<string>();
+async function realpathCandidate(path: string): Promise<string> {
+  return realpath(path).catch(() => path);
+}
 
-  for (const rawDir of config.dirs) {
-    const pluginRoot = resolve(rawDir);
-    const canonicalRoot = await realpath(pluginRoot).catch(() => pluginRoot);
-    if (seenRealpaths.has(canonicalRoot)) {
-      continue;
-    }
-    seenRealpaths.add(canonicalRoot);
-    const manifest = await readPluginManifestInfo(canonicalRoot);
-    if (!manifest) {
-      continue;
-    }
-    const enabledOverride = config.enabledOverrides.get(normalizePluginIdKey(manifest.pluginId));
-    const directoryName = createUniqueDirectoryName(
-      basename(canonicalRoot),
-      manifest.name,
-      canonicalRoot,
-      usedDirectoryNames,
-    );
+async function collectLocalExtensionPluginCandidates(): Promise<PluginSyncCandidate[]> {
+  const config = await readUserPluginConfigState();
+  const root = getExtensionPluginsRoot();
+  const candidates: PluginSyncCandidate[] = [];
+  let entries: string[];
+  try {
+    entries = (await readdir(root, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => entry.name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  for (const directoryName of entries) {
+    const pluginRoot = join(root, directoryName);
+    const manifest = await readPluginManifestInfo(pluginRoot);
+    if (!manifest) continue;
+    const pluginId = `${manifest.name}@${EXTENSION_PLUGIN_MARKETPLACE}`;
+    const enabled = config.enabledOverrides.get(normalizePluginIdKey(pluginId)) ?? false;
     candidates.push({
-      id: createCandidateId(manifest.pluginId, canonicalRoot),
+      id: createCandidateId(pluginId, pluginRoot),
       name: manifest.name,
-      pluginId: manifest.pluginId,
+      pluginId,
       directoryName,
       ...(manifest.description ? { description: manifest.description } : {}),
       ...(manifest.version ? { version: manifest.version } : {}),
-      path: canonicalRoot,
-      sizeBytes: await computeRecursiveSize(canonicalRoot),
-      enabled: enabledOverride ?? true,
-      ...(enabledOverride !== undefined ? { enabledOverride } : {}),
+      path: pluginRoot,
+      sizeBytes: await computeRecursiveSize(pluginRoot),
       componentTypes: manifest.componentTypes,
+      // 扩展插件缺省停用（区块 1 P24）：没有显式开关就是停用。
+      enabled,
     });
   }
-
   return candidates.sort((left, right) => left.name.localeCompare(right.name));
 }
 
-async function exportMarketplaceSourceArchiveInternal(
-  params: {
-    marketplaceId: string;
-    pluginNames: string[];
-    source: Record<string, unknown>;
-  },
-  maxArchiveBytes: number,
-) {
-  const marketplaceId = normalizeMarketplaceId(params.marketplaceId);
-  const pluginNames = Array.from(
-    new Set(params.pluginNames.map((name) => readRequiredString(name, "plugin name"))),
-  );
-  if (pluginNames.length === 0) {
-    throw new Error("missing marketplace plugin names");
-  }
-  const loaded = await loadMarketplaceSource(params.source);
-  if (loaded.manifest.name !== marketplaceId) {
-    throw new Error(`marketplace id mismatch: ${loaded.manifest.name} !== ${marketplaceId}`);
-  }
-  const closure = resolveMarketplacePluginClosure(loaded.manifest, marketplaceId, pluginNames);
-  const mirrorEntries = await Promise.all(
-    closure.map((entry) => buildMarketplaceSourceMirrorEntry(loaded, entry)),
-  );
-  const manifest = buildMirroredMarketplaceManifest(loaded.manifest, mirrorEntries);
-  const manifestContent = `${JSON.stringify(manifest, null, 2)}\n`;
-  const selectedBytes =
-    Buffer.byteLength(manifestContent, "utf-8") +
-    (
-      await Promise.all(
-        mirrorEntries.map((entry) =>
-          entry.mirroredSourcePath ? computeRecursiveSize(entry.mirroredSourcePath) : 0,
-        ),
-      )
-    ).reduce((total, bytes) => total + bytes, 0);
-  if (selectedBytes > maxArchiveBytes) {
-    throw new Error(
-      `plugin marketplace source archive exceeds limit: ${selectedBytes}/${maxArchiveBytes}`,
-    );
-  }
-  const sourceFingerprints = await Promise.all(
-    mirrorEntries.map((entry) =>
-      entry.mirroredSourcePath
-        ? computeRecursiveContentFingerprint(entry.mirroredSourcePath)
-        : null,
-    ),
-  );
-  const directoryName = createMarketplaceSourceDirectoryName(
-    marketplaceId,
-    manifestContent,
-    sourceFingerprints,
-  );
-  const entries = [
-    {
-      archivePath: `${directoryName}/marketplace.json`,
-      content: manifestContent,
-    },
-    ...mirrorEntries
-      .filter(
-        (
-          entry,
-        ): entry is MarketplaceSourceMirrorEntry & {
-          mirroredSourcePath: string;
-          mirroredSourceRelativePath: string;
-        } => Boolean(entry.mirroredSourcePath && entry.mirroredSourceRelativePath),
-      )
-      .map((entry) => ({
-        archivePath: `${directoryName}/${entry.mirroredSourceRelativePath}`,
-        sourcePath: entry.mirroredSourcePath,
-      })),
-  ];
-  const archive = await createPluginSyncArchive({
-    entries,
-    metadata: {
-      plugins: [],
-      marketplaceSources: [
-        {
-          marketplaceId,
-          directoryName,
-        },
-      ],
-    },
-  });
-  return {
-    archive,
-    archiveBytes: archive.byteLength,
-    marketplaceId,
-    pluginNames: closure.map((entry) => entry.name),
-  };
-}
-
-async function importMarketplaceSourceArchiveInternal(
-  archive: Uint8Array,
-  maxArchiveBytes: number,
-) {
-  const tempRoot = join(tmpdir(), `zcode-plugin-marketplace-source-${randomUUID()}`);
-  try {
-    await extractPluginSyncArchive(archive, tempRoot, {
-      maxExtractedBytes: maxArchiveBytes,
-    });
-    const metadata = await readMarketplaceSourceArchiveMetadata(tempRoot);
-    const directoryName = normalizePluginSyncRelativePath(metadata.directoryName);
-    const extractedPath = resolvePluginSyncPathWithin(tempRoot, directoryName);
-    const manifest = await readMarketplaceManifest(join(extractedPath, "marketplace.json"));
-    if (manifest.name !== metadata.marketplaceId) {
-      throw new Error(
-        `marketplace source archive id mismatch: ${manifest.name} !== ${metadata.marketplaceId}`,
-      );
-    }
-    const targetRoot = join(getUserZcodePluginRoot(), MARKETPLACE_SOURCE_ROOT_DIRECTORY);
-    const targetPath = resolvePluginSyncPathWithin(targetRoot, directoryName);
-    if (existsSync(targetPath)) {
-      return {
-        marketplaceId: metadata.marketplaceId,
-        path: targetPath,
-        status: "skipped" as const,
-      };
-    }
-    await mkdir(dirname(targetPath), { recursive: true });
-    await cp(extractedPath, targetPath, {
-      recursive: true,
-      errorOnExist: true,
-      force: false,
-    });
-    return {
-      marketplaceId: metadata.marketplaceId,
-      path: targetPath,
-      status: "synced" as const,
-    };
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
-  }
+interface UserPluginConfigState {
+  enabledOverrides: Map<string, boolean>;
 }
 
 async function readUserPluginConfigState(): Promise<UserPluginConfigState> {
@@ -409,28 +199,7 @@ async function readUserPluginConfigState(): Promise<UserPluginConfigState> {
       enabledOverrides.set(normalizePluginIdKey(pluginId), enabled);
     }
   }
-  return {
-    dirs: readStringArray(plugins.dirs),
-    enabledOverrides,
-  };
-}
-
-async function collectConfiguredInlinePluginPathById(): Promise<Map<string, string>> {
-  const config = await readUserPluginConfigState();
-  const result = new Map<string, string>();
-  for (const rawDir of config.dirs) {
-    const pluginRoot = resolve(rawDir);
-    const canonicalRoot = await realpath(pluginRoot).catch(() => pluginRoot);
-    const manifest = await readPluginManifestInfo(canonicalRoot);
-    if (!manifest) {
-      continue;
-    }
-    const pluginIdKey = normalizePluginIdKey(manifest.pluginId);
-    if (!result.has(pluginIdKey)) {
-      result.set(pluginIdKey, canonicalRoot);
-    }
-  }
-  return result;
+  return { enabledOverrides };
 }
 
 async function importPluginsArchive(
@@ -443,8 +212,7 @@ async function importPluginsArchive(
       maxExtractedBytes: maxArchiveBytes,
     });
     const metadata = await readArchiveMetadata(tempRoot);
-    const targetRoot = getUserZcodePluginRoot();
-    const existingPluginPathById = await collectConfiguredInlinePluginPathById();
+    const targetRoot = getExtensionPluginsRoot();
     const results: PluginSyncImportResult["results"] = [];
 
     for (const plugin of metadata.plugins) {
@@ -458,8 +226,8 @@ async function importPluginsArchive(
         if (!manifest) {
           throw new Error(`plugin manifest not found: ${directoryName}`);
         }
-        if (normalizePluginIdKey(manifest.pluginId) !== normalizePluginIdKey(pluginId)) {
-          throw new Error(`plugin manifest id mismatch: ${manifest.pluginId} !== ${pluginId}`);
+        if (`${manifest.name}@${EXTENSION_PLUGIN_MARKETPLACE}` !== pluginId) {
+          throw new Error(`plugin manifest id mismatch: ${manifest.name} !== ${pluginId}`);
         }
         if (existsSync(targetPath)) {
           results.push({
@@ -471,43 +239,18 @@ async function importPluginsArchive(
           });
           continue;
         }
-        const existingPath = existingPluginPathById.get(normalizePluginIdKey(pluginId));
-        if (existingPath) {
-          results.push({
-            name: manifest.name,
-            pluginId,
-            directoryName,
-            status: "skipped",
-            path: existingPath,
-          });
-          continue;
-        }
         await mkdir(dirname(targetPath), { recursive: true });
         stagingPath = resolvePluginSyncPathWithin(
           targetRoot,
-          `.importing-${toSafeDirectoryName(directoryName)}-${randomUUID()}`,
+          `.importing-${directoryName}-${randomUUID()}`,
         );
-        await cp(extractedPath, stagingPath, {
-          recursive: true,
-          errorOnExist: true,
-          force: false,
-        });
+        await cp(extractedPath, stagingPath, { recursive: true, errorOnExist: true, force: false });
         if (existsSync(targetPath)) {
           throw new Error(`plugin target already exists: ${targetPath}`);
         }
         await rename(stagingPath, targetPath);
         stagingPath = undefined;
-        // 远端 plugin 只有目录落盘还不会被 Agent runtime 发现；
-        // 必须在同一个远端服务里追加远端绝对路径，避免写回本机 plugins.dirs。
-        try {
-          await addPluginDirToUserConfig(targetPath, pluginId, plugin.enabled);
-        } catch (error) {
-          // inline plugin 目录落盘但 config 写失败会形成半同步状态；
-          // 重试会把目录误判为远端已有，所以必须回滚本次刚创建的目标目录。
-          await rm(targetPath, { recursive: true, force: true });
-          throw error;
-        }
-        existingPluginPathById.set(normalizePluginIdKey(pluginId), targetPath);
+        // 目录落盘即被远端发现通道看到（缺省停用）；启停态由调用方经 plugins/setEnabled 写入。
         results.push({
           name: manifest.name,
           pluginId,
@@ -561,380 +304,6 @@ async function readArchiveMetadata(tempRoot: string): Promise<PluginSyncArchiveM
   return { plugins };
 }
 
-async function readMarketplaceSourceArchiveMetadata(tempRoot: string): Promise<{
-  directoryName: string;
-  marketplaceId: string;
-}> {
-  const raw = await readFile(join(tempRoot, PLUGIN_SYNC_METADATA_ARCHIVE_PATH), "utf-8");
-  const parsed = JSON.parse(raw) as unknown;
-  if (!isRecord(parsed) || !Array.isArray(parsed.marketplaceSources)) {
-    throw new Error("invalid plugin marketplace source archive metadata");
-  }
-  if (parsed.marketplaceSources.length !== 1) {
-    throw new Error("plugin marketplace source archive must contain one marketplace");
-  }
-  const item = parsed.marketplaceSources[0];
-  if (!isRecord(item)) {
-    throw new Error("invalid plugin marketplace source metadata");
-  }
-  return {
-    marketplaceId: normalizeMarketplaceId(
-      readRequiredString(item.marketplaceId, "marketplace source id"),
-    ),
-    directoryName: normalizePluginSyncRelativePath(
-      readRequiredString(item.directoryName, "marketplace source directory"),
-    ),
-  };
-}
-
-async function loadMarketplaceSource(
-  source: Record<string, unknown>,
-): Promise<MarketplaceSourceLoadResult> {
-  const sourceKind = typeof source.source === "string" ? source.source : "";
-  if (sourceKind === "file") {
-    const filePath = readRequiredString(source.path, "marketplace source file path");
-    return {
-      manifest: await readMarketplaceManifest(filePath),
-      sourceRoot: dirname(filePath),
-    };
-  }
-  if (sourceKind === "directory") {
-    const sourceRoot = readRequiredString(source.path, "marketplace source directory path");
-    const manifestPath = findMarketplaceManifestPath(sourceRoot);
-    if (!manifestPath) {
-      throw new Error(`marketplace manifest not found in directory: ${sourceRoot}`);
-    }
-    return {
-      manifest: await readMarketplaceManifest(manifestPath),
-      sourceRoot,
-    };
-  }
-  if (sourceKind === "settings") {
-    if (!isRecord(source.marketplace)) {
-      throw new Error("settings marketplace source is missing marketplace manifest");
-    }
-    return {
-      manifest: parseMarketplaceManifest(source.marketplace),
-    };
-  }
-  throw new Error(`unsupported marketplace source for SSH sync: ${sourceKind || "unknown"}`);
-}
-
-async function readMarketplaceManifest(filePath: string): Promise<MarketplaceManifestInfo> {
-  const parsed = JSON.parse(await readFile(filePath, "utf-8")) as unknown;
-  return parseMarketplaceManifest(parsed);
-}
-
-function parseMarketplaceManifest(value: unknown): MarketplaceManifestInfo {
-  if (!isRecord(value)) {
-    throw new Error("marketplace manifest is invalid");
-  }
-  const name = readRequiredString(value.name, "marketplace name");
-  const rawPlugins = value.plugins;
-  const pluginValues = Array.isArray(rawPlugins)
-    ? rawPlugins
-    : isRecord(rawPlugins)
-      ? Object.entries(rawPlugins).map(([pluginName, plugin]) =>
-          isRecord(plugin) ? { name: pluginName, ...plugin } : { name: pluginName },
-        )
-      : [];
-  const plugins = pluginValues.filter(isRecord).map((plugin): MarketplacePluginEntryInfo => {
-    const pluginName = readRequiredString(plugin.name, "marketplace plugin name");
-    const dependencies = Array.isArray(plugin.dependencies)
-      ? plugin.dependencies.filter(
-          (dependency): dependency is string =>
-            typeof dependency === "string" && dependency.trim().length > 0,
-        )
-      : [];
-    return {
-      name: pluginName,
-      dependencies,
-      raw: plugin,
-      ...(plugin.source !== undefined ? { source: plugin.source } : {}),
-    };
-  });
-  return {
-    name,
-    ...(typeof value.description === "string" ? { description: value.description } : {}),
-    ...readMarketplacePluginRoot(value),
-    plugins,
-    raw: value,
-  };
-}
-
-function readMarketplacePluginRoot(value: Record<string, unknown>): { pluginRoot?: string } {
-  if (typeof value.pluginRoot === "string" && value.pluginRoot.trim()) {
-    return { pluginRoot: value.pluginRoot.trim() };
-  }
-  const metadata = isRecord(value.metadata) ? value.metadata : {};
-  if (typeof metadata.pluginRoot === "string" && metadata.pluginRoot.trim()) {
-    return { pluginRoot: metadata.pluginRoot.trim() };
-  }
-  return {};
-}
-
-function findMarketplaceManifestPath(sourceRoot: string): string | null {
-  const candidates = [
-    join(sourceRoot, "marketplace.json"),
-    join(sourceRoot, ".claude-plugin", "marketplace.json"),
-  ];
-  return candidates.find((candidate) => existsSync(candidate)) ?? null;
-}
-
-function resolveMarketplacePluginClosure(
-  manifest: MarketplaceManifestInfo,
-  marketplaceId: string,
-  pluginNames: readonly string[],
-): MarketplacePluginEntryInfo[] {
-  const byName = new Map(manifest.plugins.map((entry) => [entry.name, entry]));
-  const visited = new Set<string>();
-  const result: MarketplacePluginEntryInfo[] = [];
-  const visit = (pluginName: string, requiredBy: string) => {
-    const normalizedName = readRequiredString(pluginName, "marketplace plugin name");
-    if (visited.has(normalizedName)) {
-      return;
-    }
-    const entry = byName.get(normalizedName);
-    if (!entry) {
-      throw new Error(`marketplace plugin not found: ${normalizedName}`);
-    }
-    visited.add(normalizedName);
-    result.push(entry);
-    for (const dependency of entry.dependencies) {
-      visit(normalizeMarketplaceDependency(dependency, marketplaceId, requiredBy), entry.name);
-    }
-  };
-  for (const pluginName of pluginNames) {
-    visit(pluginName, pluginName);
-  }
-  return result;
-}
-
-function normalizeMarketplaceDependency(
-  dependency: string,
-  marketplaceId: string,
-  requiredBy: string,
-): string {
-  const trimmed = dependency.trim();
-  const separatorIndex = trimmed.lastIndexOf("@");
-  if (separatorIndex < 0) {
-    return trimmed;
-  }
-  const name = trimmed.slice(0, separatorIndex);
-  const marketplace = trimmed.slice(separatorIndex + 1);
-  if (marketplace === marketplaceId) {
-    return name;
-  }
-  throw new Error(
-    `cross-marketplace dependency is not supported for SSH source mirror: ${dependency} required by ${requiredBy}`,
-  );
-}
-
-async function buildMarketplaceSourceMirrorEntry(
-  loaded: MarketplaceSourceLoadResult,
-  entry: MarketplacePluginEntryInfo,
-): Promise<MarketplaceSourceMirrorEntry> {
-  if (isRemoteMarketplacePluginSource(entry.source)) {
-    return { entry };
-  }
-  const sourcePath = await resolveLocalMarketplacePluginSource(loaded, entry);
-  const sourceDirectoryName = toSafeDirectoryName(entry.name);
-  return {
-    entry,
-    mirroredSourcePath: sourcePath,
-    mirroredSourceRelativePath: `${MIRRORED_MARKETPLACE_PLUGIN_ROOT}/${sourceDirectoryName}`,
-  };
-}
-
-function isRemoteMarketplacePluginSource(source: unknown): boolean {
-  if (!isRecord(source)) {
-    return false;
-  }
-  const sourceKind = typeof source.source === "string" ? source.source : "";
-  return ["github", "git", "url", "git-subdir", "npm", "pip"].includes(sourceKind);
-}
-
-async function resolveLocalMarketplacePluginSource(
-  loaded: MarketplaceSourceLoadResult,
-  entry: MarketplacePluginEntryInfo,
-): Promise<string> {
-  if (typeof entry.source === "string") {
-    return await resolveLocalMarketplacePluginSourcePath(
-      loaded,
-      entry.source,
-      `${entry.name} source`,
-    );
-  }
-  if (isRecord(entry.source)) {
-    const sourceKind = typeof entry.source.source === "string" ? entry.source.source : "";
-    if (sourceKind === "directory" && typeof entry.source.path === "string") {
-      return await resolveLocalMarketplacePluginSourcePath(
-        loaded,
-        entry.source.path,
-        `${entry.name} directory source`,
-        { allowSettingsAbsoluteDirectorySource: !loaded.sourceRoot },
-      );
-    }
-    return await resolveLocalMarketplacePluginFallback(loaded, entry);
-  }
-  return await resolveLocalMarketplacePluginFallback(loaded, entry);
-}
-
-async function resolveLocalMarketplacePluginFallback(
-  loaded: MarketplaceSourceLoadResult,
-  entry: MarketplacePluginEntryInfo,
-): Promise<string> {
-  if (!loaded.sourceRoot) {
-    throw new Error(
-      `cannot mirror local marketplace plugin source without source root: ${entry.name}`,
-    );
-  }
-  const pluginBaseDir = resolveMarketplacePluginBaseDir(loaded);
-  const fallbackPath = resolvePluginSyncPathWithin(pluginBaseDir, entry.name, {
-    unsafePathLabel: "unsafe marketplace plugin source path",
-  });
-  if (await directoryExists(fallbackPath)) {
-    return await assertLocalMarketplacePluginSourceRoot(fallbackPath);
-  }
-  throw new Error(`local marketplace plugin source does not exist: ${fallbackPath}`);
-}
-
-async function resolveLocalMarketplacePluginSourcePath(
-  loaded: MarketplaceSourceLoadResult,
-  sourcePath: string,
-  label: string,
-  options: { allowSettingsAbsoluteDirectorySource?: boolean } = {},
-): Promise<string> {
-  const requestedPath = readRequiredString(sourcePath, label);
-  const relativeSourcePath = requestedPath.replace(/^\.\//u, "");
-  if (!loaded.sourceRoot && options.allowSettingsAbsoluteDirectorySource) {
-    if (!isAbsolute(requestedPath)) {
-      throw new Error(
-        `cannot mirror local marketplace plugin source without source root: ${sourcePath}`,
-      );
-    }
-    const absolutePath = resolve(requestedPath);
-    if (await directoryExists(absolutePath)) {
-      return await assertLocalMarketplacePluginSourceRoot(absolutePath);
-    }
-    throw new Error(`local marketplace plugin source does not exist: ${sourcePath}`);
-  }
-  if (!loaded.sourceRoot) {
-    throw new Error(
-      `cannot mirror local marketplace plugin source without source root: ${sourcePath}`,
-    );
-  }
-  const pluginBaseDir = resolveMarketplacePluginBaseDir(loaded);
-  const relativePath = resolvePluginSyncPathWithin(pluginBaseDir, relativeSourcePath, {
-    unsafePathLabel: "unsafe marketplace plugin source path",
-  });
-  if (await directoryExists(relativePath)) {
-    return await assertLocalMarketplacePluginSourceRoot(relativePath);
-  }
-  throw new Error(`local marketplace plugin source does not exist: ${sourcePath}`);
-}
-
-async function assertLocalMarketplacePluginSourceRoot(pluginRoot: string): Promise<string> {
-  const manifest = await readPluginManifestInfo(pluginRoot);
-  if (!manifest) {
-    // marketplace source mirror 只能复制选中插件目录。先验证 plugin manifest，避免被篡改的 marketplace entry
-    // 指向普通目录后，把本机敏感文件作为“插件源码”打包发送到 SSH 远端。
-    throw new Error(`local marketplace plugin source is missing plugin manifest: ${pluginRoot}`);
-  }
-  return pluginRoot;
-}
-
-function resolveMarketplacePluginBaseDir(loaded: MarketplaceSourceLoadResult): string {
-  const sourceRoot = loaded.sourceRoot;
-  if (!sourceRoot) {
-    throw new Error("cannot resolve marketplace plugin source root");
-  }
-  if (!loaded.manifest.pluginRoot) {
-    return sourceRoot;
-  }
-  const pluginRoot = resolvePluginSyncPathWithin(sourceRoot, loaded.manifest.pluginRoot, {
-    unsafePathLabel: "unsafe marketplace pluginRoot",
-  });
-  return existsSync(pluginRoot) ? pluginRoot : sourceRoot;
-}
-
-function buildMirroredMarketplaceManifest(
-  manifest: MarketplaceManifestInfo,
-  entries: readonly MarketplaceSourceMirrorEntry[],
-): Record<string, unknown> {
-  const hasMirroredLocalSource = entries.some((entry) => entry.mirroredSourceRelativePath);
-  const rawMetadata = isRecord(manifest.raw.metadata) ? manifest.raw.metadata : {};
-  const rawManifest = { ...manifest.raw };
-  delete rawManifest.pluginRoot;
-  return {
-    ...rawManifest,
-    name: manifest.name,
-    ...(manifest.description ? { description: manifest.description } : {}),
-    ...(hasMirroredLocalSource
-      ? {
-          // agent marketplace 解析只读取 metadata.pluginRoot。
-          // 远端镜像 manifest 如果写顶层 pluginRoot，会把 ./hello-world 误解析到市场根目录。
-          metadata: {
-            ...rawMetadata,
-            pluginRoot: MIRRORED_MARKETPLACE_PLUGIN_ROOT,
-          },
-        }
-      : {}),
-    plugins: entries.map((entry) => {
-      const raw: Record<string, unknown> = { ...entry.entry.raw, name: entry.entry.name };
-      if (entry.mirroredSourceRelativePath) {
-        raw.source = `./${entry.mirroredSourceRelativePath.split("/").slice(1).join("/")}`;
-      }
-      return raw;
-    }),
-  };
-}
-
-function createMarketplaceSourceDirectoryName(
-  marketplaceId: string,
-  manifestContent: string,
-  sourceFingerprints: readonly (string | null)[],
-): string {
-  const hashInput = JSON.stringify({
-    manifestContent,
-    sourceFingerprints,
-  });
-  return `${toSafeDirectoryName(marketplaceId)}-${createShortHash(hashInput).slice(0, 12)}`;
-}
-
-async function addPluginDirToUserConfig(
-  pluginPath: string,
-  pluginId: string,
-  enabledOverride: boolean | undefined,
-): Promise<void> {
-  const filePath = getUserZcodeConfigPath();
-  const parsed = await readJsonFileOrEmpty(filePath);
-  const plugins = isRecord(parsed.plugins) ? parsed.plugins : {};
-  const resolvedPluginPath = resolve(pluginPath);
-  const dirs = readStringArray(plugins.dirs);
-  const nextDirs = dirs.map((item) => resolve(item)).includes(resolvedPluginPath)
-    ? dirs
-    : [...dirs, resolvedPluginPath];
-  const enabledPlugins = isRecord(plugins.enabledPlugins) ? plugins.enabledPlugins : {};
-  await writeJsonFileAtomic(filePath, {
-    ...parsed,
-    plugins: {
-      ...plugins,
-      dirs: nextDirs,
-      ...(enabledOverride !== undefined
-        ? {
-            enabledPlugins: {
-              ...enabledPlugins,
-              [pluginId]: enabledOverride,
-            },
-          }
-        : Object.keys(enabledPlugins).length > 0
-          ? { enabledPlugins }
-          : {}),
-    },
-  });
-}
-
 async function readPluginManifestInfo(pluginRoot: string): Promise<PluginManifestInfo | null> {
   for (const segments of PLUGIN_MANIFEST_RELATIVE_PATHS) {
     const manifestPath = join(pluginRoot, ...segments);
@@ -959,7 +328,7 @@ async function readPluginManifestInfo(pluginRoot: string): Promise<PluginManifes
     }
     return {
       name,
-      pluginId: `${name}@${INLINE_PLUGIN_MARKETPLACE}`,
+      pluginId: `${name}@${EXTENSION_PLUGIN_MARKETPLACE}`,
       ...(typeof parsed.description === "string" && parsed.description.trim()
         ? { description: parsed.description.trim() }
         : {}),
@@ -986,8 +355,14 @@ async function resolvePluginComponentTypes(
   if ("hooks" in manifest || (await pathExists(join(pluginRoot, "hooks", "hooks.json")))) {
     componentTypes.push("hooks");
   }
-  if ("mcpServers" in manifest || (await pathExists(join(pluginRoot, ".mcp.json")))) {
+  if ("mcpServers" in manifest) {
     componentTypes.push("mcp");
+  }
+  if ("tools" in manifest) {
+    componentTypes.push("tools");
+  }
+  if ("ui" in manifest) {
+    componentTypes.push("ui");
   }
   return componentTypes;
 }
@@ -1007,55 +382,6 @@ async function computeRecursiveSize(path: string): Promise<number> {
   return total;
 }
 
-async function computeRecursiveContentFingerprint(path: string): Promise<string> {
-  const pathStat = await lstat(path);
-  const hash = createHash("sha256");
-  if (pathStat.isFile()) {
-    hash.update("file\0");
-    hash.update(await readFile(path));
-    return hash.digest("hex");
-  }
-  if (!pathStat.isDirectory()) {
-    throw new Error(`unsupported plugin archive source: ${path}`);
-  }
-  hash.update("dir\0");
-  const children = (await readdir(path, { withFileTypes: true })).sort((left, right) =>
-    left.name.localeCompare(right.name),
-  );
-  for (const child of children) {
-    hash.update(child.name);
-    hash.update("\0");
-    hash.update(await computeRecursiveContentFingerprint(join(path, child.name)));
-    hash.update("\0");
-  }
-  return hash.digest("hex");
-}
-
-function createUniqueDirectoryName(
-  directoryBasename: string,
-  pluginName: string,
-  pluginRoot: string,
-  usedDirectoryNames: Set<string>,
-): string {
-  const baseName = toSafeDirectoryName(directoryBasename || pluginName);
-  if (!usedDirectoryNames.has(baseName)) {
-    usedDirectoryNames.add(baseName);
-    return baseName;
-  }
-  const dedupedName = toSafeDirectoryName(`${baseName}-${createShortHash(pluginRoot).slice(0, 8)}`);
-  usedDirectoryNames.add(dedupedName);
-  return dedupedName;
-}
-
-function toSafeDirectoryName(value: string): string {
-  const sanitized = value.trim().replace(/[\\/:]/gu, "-") || "plugin";
-  try {
-    return normalizePluginSyncRelativePath(sanitized);
-  } catch {
-    return `plugin-${createShortHash(value).slice(0, 8)}`;
-  }
-}
-
 function createCandidateId(pluginId: string, pluginRoot: string): string {
   return createShortHash(`${pluginId}:${pluginRoot}`);
 }
@@ -1070,10 +396,6 @@ function normalizePluginId(pluginId: string): string {
     throw new Error(`invalid plugin id: ${pluginId}`);
   }
   return normalized;
-}
-
-function normalizeMarketplaceId(marketplaceId: string): string {
-  return normalizePluginId(marketplaceId);
 }
 
 function normalizePluginIdKey(pluginId: string): string {
@@ -1104,25 +426,9 @@ async function readJsonFileOrEmpty(filePath: string): Promise<Record<string, unk
   return parsed;
 }
 
-async function writeJsonFileAtomic(
-  filePath: string,
-  value: Record<string, unknown>,
-): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true });
-  const tempPath = join(dirname(filePath), `.tmp-${basename(filePath)}-${randomUUID()}`);
-  await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
-    encoding: "utf-8",
-    mode: USER_CONFIG_FILE_MODE,
-  });
-  await rename(tempPath, filePath);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-function readStringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-    : [];
-}
-
 async function pathExists(path: string): Promise<boolean> {
   try {
     await lstat(path);
@@ -1130,16 +436,4 @@ async function pathExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-async function directoryExists(path: string): Promise<boolean> {
-  try {
-    return (await lstat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -8,7 +8,7 @@
 | -------------------------- | ------------------------------------------------- |
 | `AGENTS.md`                | 工作流程纪律、命令表、进程/协议/日志边界          |
 | `DESIGN.md`                | UI 设计规范（`text-ui-*` 字号、语义色、圆角层级） |
-| `CONTEXT.md`               | 插件商店领域词汇表                                |
+| `CONTEXT.md`               | 插件体系（官方插件 / 扩展插件）领域词汇表          |
 | `architecture-policy.yaml` | 模块边界与检查规则（唯一可执行来源）              |
 | 本文件                     | 架构地图与改动定位索引                            |
 
@@ -54,7 +54,7 @@ Agent CLI 子进程由 packages/services/src/zcode-agent/zcodeAgentProcessManage
 | 对话消息流、工具调用块        | `src/ToolCallBlocks*/`、`ModelTrajectory*`（平铺）                                            | 状态只读 `zcodeSessionStore`，别自建副本                                                                                                                                       |
 | 聊天输入框                    | `src/prompt-editor/`（`ChatPromptEditor`）、`chat-input-toolbar/`                             | 输入壳是唯一 `rounded-2xl` 白名单例外；未提交草稿归 Renderer，已提交归 CommandInbox                                                                                            |
 | 多 Tab 工作区                 | `src/store/tabStore.ts` + `tabWorkspaceIdentity.ts`                                           | 身份 key 用 `workspaceIdentity?.trim() \|\| workspacePath`                                                                                                                     |
-| 插件商店                      | `src/settings/PluginStore*.tsx` + `src/store/pluginStore.ts`、`pluginManagementStore*`        | 术语严格按 CONTEXT.md；服务在 services/plugins、plugin-sync                                                                                                                    |
+| 插件管理（官方 + 扩展）      | `src/settings/PluginsSection.tsx`、`ExtensionsSection.tsx` + `src/store/pluginManagementStore*` | 术语严格按 CONTEXT.md；市场订阅已下线；服务在 services/plugins、plugin-sync                                                                                                    |
 | 设置页                        | `src/SettingsPage.tsx` + `src/settings/`                                                      | 存储走 services/storage（受控模块）                                                                                                                                            |
 | 终端                          | `src/terminal/`、`SidePaneTerminalPane.tsx`、`Terminal.tsx`                                   | 服务在 services/terminal                                                                                                                                                       |
 | Git 面板                      | `GitPane*`（平铺）、`git-graph/`                                                              | 服务在 services/git                                                                                                                                                            |

@@ -87,18 +87,11 @@ export const parseGlobalArgs = (argv: string[]) =>
         short: "a",
         type: "boolean",
       },
-      available: {
-        type: "boolean",
-      },
       "keep-data": {
         type: "boolean",
       },
       scope: {
         short: "s",
-        type: "string",
-      },
-      sparse: {
-        multiple: true,
         type: "string",
       },
     },

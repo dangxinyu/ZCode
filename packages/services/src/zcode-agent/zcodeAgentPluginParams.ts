@@ -21,33 +21,6 @@ export interface ZCodeAgentListMcpServerStatusesParams extends ZCodeAgentWorkspa
   mode?: ZCodeMcpListMode;
 }
 
-export interface ZCodeAgentAddPluginMarketplaceParams extends ZCodeAgentWorkspaceTarget {
-  dryRun?: boolean;
-  operationId?: string;
-  source: string;
-}
-
-export interface ZCodeAgentRemovePluginMarketplaceParams extends ZCodeAgentWorkspaceTarget {
-  marketplace: string;
-}
-
-export interface ZCodeAgentUpdatePluginMarketplaceParams extends ZCodeAgentWorkspaceTarget {
-  marketplace?: string;
-  operationId?: string;
-}
-
-export interface ZCodeAgentInstallPluginParams extends ZCodeAgentWorkspaceTarget {
-  dryRun?: boolean;
-  marketplace: string;
-  operationId?: string;
-  pluginName: string;
-  scope?: "user" | "workspace";
-}
-
-export interface ZCodeAgentCancelPluginOperationParams {
-  operationId: string;
-}
-
 export interface ZCodeAgentUninstallPluginParams extends ZCodeAgentWorkspaceTarget {
   marketplace?: string;
   pluginId?: string;
@@ -55,9 +28,16 @@ export interface ZCodeAgentUninstallPluginParams extends ZCodeAgentWorkspaceTarg
   removeCache?: boolean;
 }
 
-export interface ZCodeAgentUpdatePluginParams extends ZCodeAgentWorkspaceTarget {
-  pluginId?: string;
-  marketplace?: string;
+/** 扩展插件本地导入安装（spec plugin-manifest-extensions.md G 节）。 */
+export interface ZCodeAgentInstallPluginParams extends ZCodeAgentWorkspaceTarget {
+  /** 含清单的插件目录绝对路径；宿主按发现同一管线校验后复制进 extensions。 */
+  sourcePath: string;
+}
+
+/** 区块 4：扩展插件目录升级（spec bootstrap/specs/plugin-lifecycle.md L6）。 */
+export interface ZCodeAgentUpgradePluginParams extends ZCodeAgentInstallPluginParams {
+  /** 已安装的扩展插件 id（`<name>@extension`），须与源清单 name 对应。 */
+  pluginId: string;
 }
 
 export interface ZCodeAgentRestoreBuiltinPluginParams extends ZCodeAgentWorkspaceTarget {
@@ -109,7 +89,8 @@ export interface ZCodeAgentSkillReferenceCatalogParams extends ZCodeAgentWorkspa
 }
 export interface ZCodeAgentResolveSuggestedPluginReferenceParams extends ZCodeAgentWorkspaceTarget {
   stableId: string;
-  operationId: string;
+  /** 市场刷新随订阅下线；operationId 仅在需要进度订阅时传入，区块 1 的本地解析不再强制。 */
+  operationId?: string;
   clientMode: "desktop-continuous" | "web-remote-replayable";
   deliveryKind: "desktop-continuous" | "web-remote-replayable";
 }

@@ -33,36 +33,22 @@ export type { CreateModelAdapterOptions } from "./model-factory.js";
 export { startProcessProviderRegistryRuntime } from "./app/process-provider-registry-runtime.js";
 export type { ProcessProviderRegistryRuntimeOptions } from "./app/process-provider-registry-runtime.js";
 export {
-  addZCodePluginMarketplace,
   getZCodePluginsOverview,
-  installZCodeMarketplacePlugin,
   listZCodePlugins,
-  removeZCodePluginMarketplace,
   resolveZCodePlugins,
   setZCodePluginEnabled,
   uninstallZCodeMarketplacePlugin,
-  updateZCodeMarketplacePlugin,
-  updateZCodePluginMarketplace,
   validateZCodePluginPath,
 } from "./plugins.js";
 export type {
-  AddZCodeMarketplaceOptions,
-  InstallZCodeMarketplacePluginOptions,
   ListZCodePluginsOptions,
-  RemoveZCodeMarketplaceOptions,
   ResolveZCodePluginsOptions,
   SetZCodePluginEnabledOptions,
   SetZCodePluginEnabledResult,
   UninstallZCodeMarketplacePluginOptions,
-  UpdateZCodeMarketplaceOptions,
-  UpdateZCodeMarketplacePluginOptions,
   ValidateZCodePluginPathOptions,
   ZCodeAvailablePluginData,
   ZCodeInstalledPluginData,
-  ZCodeMarketplaceSummaryData,
-  ZCodeMarketplaceUpdateData,
-  ZCodePluginInstallData,
-  ZCodePluginUpdateData,
   ZCodePluginsOverviewData,
 } from "./plugins.js";
 export { runZCodeProtocolAgent } from "./zcode-protocol-entrypoint.js";

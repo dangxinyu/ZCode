@@ -72,6 +72,7 @@ import type {
   ExecutionShellSelection,
   AutomationPort,
   OrchestrationPort,
+  FeatureKnowledgePort,
   OffPeakPort,
   FileSystemPort,
   HttpClientPort,
@@ -81,6 +82,7 @@ import type {
   SkillPort,
   McpPort,
   McpServerConfig,
+  ExtensionToolPort,
   SubagentPort,
   ToolArtifactStorePort,
   ToolCallId,
@@ -337,6 +339,12 @@ export interface AgentRuntimeDeps {
   pdfDocumentPort?: PdfDocumentPort;
   skillPort?: SkillPort;
   mcpPort?: McpPort;
+  /**
+   * 扩展插件进程内工具端口（区块 2，spec core/specs/plugin-in-process-tools.md）。
+   * 由 bootstrap 在 App 构建期加载注入并冻结；initializeRuntimeTooling 据此注册
+   * `ext__*` 工具。缺席 = 无扩展工具。只在根会话运行时注入（子代理不下放，可推翻决策 6）。
+   */
+  extensionToolPort?: ExtensionToolPort;
   subagentPort?: SubagentPort;
   coordinatorResponsePort?: CoordinatorResponsePort;
   /** 工作流 actor 提交终态结果的端口；存在即作为 submit_result 工具的注册门。 */
@@ -370,6 +378,8 @@ export interface AgentRuntimeDeps {
   offPeakPort?: OffPeakPort;
   /** 编排任务端口；宿主仅对 orchestration_parent 会话注入，驱动 SpawnSubTask/LinkTask 工具面。 */
   orchestrationPort?: OrchestrationPort;
+  /** 功能点知识库端口；所有会话可用（端口在场即启用，spec: feature-knowledge.md）。 */
+  featureKnowledgePort?: FeatureKnowledgePort;
   contextSourcePort?: ContextSourcePort;
   eventSink?: SessionEventSink;
   logger?: Logger;

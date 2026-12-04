@@ -20,6 +20,8 @@ import type {
 import {
   HookEventName as HookEventNameValue,
   HookMatcherConfigSchema,
+  ZCODE_EXTENSION_PLUGIN_MARKETPLACE,
+  isOfficialMarketplaceId,
   ZCODE_INLINE_PLUGIN_MARKETPLACE,
   ZCODE_OFFICIAL_PLUGIN_MARKETPLACE,
 } from "@zcode/contracts";
@@ -34,15 +36,24 @@ import {
   sanitizePluginId,
   throwIfAborted,
 } from "./helpers.js";
+// 区块 3：bootstrap 面板资产 op 需要同一份「插件根内路径」裁决（U3-3），经 barrel 对外导出。
+export { resolveInside } from "./helpers.js";
 import { scanSkillFilesUnderRootSync } from "../skills/scan.js";
 import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
 import { listPluginHookSources } from "./hook-sources.js";
 import { enumeratePluginComponents } from "./plugin-components.js";
+import { applyPluginExtensionDeclarations } from "./manifest-extensions.js";
+export {
+  applyPluginExtensionDeclarations,
+  parsePluginExtensionDeclarations,
+  type PluginExtensionDeclarations,
+} from "./manifest-extensions.js";
 import {
   listInstalledPluginRecords,
   normalizeAuthorValue,
   resolveInstalledPluginRoot,
 } from "./marketplace.js";
+import { listExtensionPluginRoots } from "./extension-plugins.js";
 import { loadBundledOfficialPluginRootsSync } from "./official-marketplace.js";
 import type {
   LoadedPlugin,
@@ -52,30 +63,17 @@ import type {
 } from "./types.js";
 
 export {
-  addMarketplace,
   describeMarketplacePlugin,
-  ensureDefaultPluginMarketplaces,
-  ensureMarketplaceManifestAvailable,
   getPluginDataDir,
-  installMarketplacePlugin,
   listInstalledPluginRecords,
-  loadKnownMarketplacesSync,
   loadMarketplaceManifestSync,
   normalizeAuthorValue,
   parseEntryStoreListing,
-  parseMarketplaceSourceInput,
-  readPluginSourceIdentityPin,
-  readPluginSourceSha,
-  removeMarketplace,
   uninstallMarketplacePlugin,
-  updateMarketplace,
-  validateMarketplacePlugin,
   validateLocalPluginPath,
-  validateMarketplaceSource,
+  validateMarketplacePlugin,
   type DescribeMarketplacePluginResult,
   type InstalledPluginRecord,
-  type KnownMarketplaceRecord,
-  type MarketplaceSource,
   type PluginComponentGroup,
   type PluginComponentItem,
   type PluginComponentKind,
@@ -84,18 +82,25 @@ export {
   type PluginMarketplaceManifest,
 } from "./marketplace.js";
 
-export {
-  writeBundledOfficialMarketplacePartitionSync,
-  writeCdnOfficialMarketplacePartitionSync,
-} from "./official-marketplace.js";
-
-export { getPluginSourceDiagnosticCode } from "./source-errors.js";
+export { writeBundledOfficialMarketplacePartitionSync } from "./official-marketplace.js";
 
 export {
-  comparePluginUpdate,
-  comparePluginVersions,
-  type PluginUpdateStatus,
-} from "./version-compare.js";
+  installExtensionPluginRoot,
+  listExtensionPluginRoots,
+  removeExtensionPluginRoot,
+  upgradeExtensionPluginRoot,
+} from "./extension-plugins.js";
+
+export {
+  EXTENSION_TOOL_IMPORT_TIMEOUT_MS,
+  loadExtensionToolRuntime,
+  type ExtensionToolRuntime,
+} from "./extension-tool-loader.js";
+export {
+  listLegacyMarketplaceLeftovers,
+  pruneLegacyMarketplaceLeftovers,
+} from "./legacy-marketplace-leftovers.js";
+
 
 const ZCODE_MANIFEST_PATH = join(".zcode-plugin", "plugin.json");
 const CLAUDE_MANIFEST_PATH = join(".claude-plugin", "plugin.json");
@@ -150,76 +155,90 @@ export class NodePluginAdapter implements PluginPort {
 
     for (const candidate of candidates) {
       throwIfAborted(options);
-      const loaded = loadPlugin(candidate, diagnostics);
-      if (!loaded) continue;
-      // 内置（官方）插件被「卸载」后只在 user config 写 suppressedBuiltins 标记。这里在发现层
-      // 用插件的权威 id（manifest 名 @ marketplace）过滤，不依赖缓存文件是否已被物理删除——
-      // 这样即便 app 升级遗留了旧版本缓存目录、或会话内 facade 持有过时配置，被卸载的内置插件
-      // 也不会被重新发现。仅作用于 official 源，inline/cache（市场安装）不受影响。
-      if (loaded.source === "official" && request.config.suppressedBuiltins.includes(loaded.id)) {
-        continue;
-      }
-      if (seen.has(loaded.id)) {
-        diagnostics.push({
-          code: "plugin_duplicate_id",
-          message: `Duplicate plugin ignored: ${loaded.id}`,
-          path: loaded.rootPath,
-          pluginId: loaded.id,
-          severity: "warning",
-        });
-        continue;
-      }
-      seen.add(loaded.id);
-      warnUnsupportedComponents(loaded, diagnostics);
+      let loaded: LoadedPlugin | null = null;
+      try {
+        loaded = loadPlugin(candidate, diagnostics);
+        if (!loaded) continue;
+        // 内置（官方）插件被「卸载」后只在 user config 写 suppressedBuiltins 标记。这里在发现层
+        // 用插件的权威 id（manifest 名 @ marketplace）过滤，不依赖缓存文件是否已被物理删除——
+        // 这样即便 app 升级遗留了旧版本缓存目录、或会话内 facade 持有过时配置，被卸载的内置插件
+        // 也不会被重新发现。仅作用于 official 源，inline/cache（市场安装）不受影响。
+        if (loaded.source === "official" && request.config.suppressedBuiltins.includes(loaded.id)) {
+          continue;
+        }
+        if (seen.has(loaded.id)) {
+          diagnostics.push({
+            code: "plugin_duplicate_id",
+            message: `Duplicate plugin ignored: ${loaded.id}`,
+            path: loaded.rootPath,
+            pluginId: loaded.id,
+            severity: "warning",
+          });
+          continue;
+        }
+        seen.add(loaded.id);
+        warnUnsupportedComponents(loaded, diagnostics);
 
-      // candidate.defaultEnabled 在 candidate 构造时无法访问 plugin id,
-      // 这里再叠加 bootstrap 提供的 "默认开" 名单 (按 `<name>@<marketplace>` 匹配)。
-      const candidateDefaultEnabled =
-        candidate.defaultEnabled ||
-        (request.officialPluginsEnabledByDefault?.has(loaded.id) ?? false);
-      const enabled = resolveEnabled(request.config, loaded.id, candidateDefaultEnabled);
-      const dataPath = join(dataRoot, sanitizePluginId(loaded.id));
-      // 只从启用后解析出的 component.mcpServers 生成 mcpServerNames，
-      // 未启用插件的内置 MCP 就会在管理页完全不可见。这里先读取声明名给 UI 只读展示，
-      // 实际 runtime 注入仍只使用 enabled 分支解析出的 component.mcpServers。
-      const mcpServerDefinitions = loadPluginMcpServerDefinitions({ diagnostics, loaded });
-      const hooksRunnable = canRunPluginHooks(loaded);
-      const hookInspection = inspectPluginHooks({
-        dataPath,
-        diagnostics,
-        loaded,
-        runnable: hooksRunnable,
-      });
-      const component = enabled
-        ? resolveEnabledComponents({
-            dataPath,
-            diagnostics,
-            env: request.env ?? {},
-            hookEvents: hooksRunnable ? hookInspection.events : {},
-            hookDetails: hookInspection.details,
-            loaded,
-            mcpServerDefinitions,
-            options: request.config.options[loaded.id] ?? {},
-            priority,
-            workingDirectory: request.workingDirectory,
-          })
-        : emptyComponents(hookInspection.details);
-      priority += PRIORITY_STEP;
-
-      Object.assign(mcpServers, component.mcpServers);
-      mergeHookEvents(hooks, component.hooks);
-      skillRoots.push(...component.skillRoots);
-      commandRoots.push(...component.commandRoots);
-      plugins.push(
-        createPluginMetadata(
-          loaded,
-          component,
+        // candidate.defaultEnabled 在 candidate 构造时无法访问 plugin id,
+        // 这里再叠加 bootstrap 提供的 "默认开" 名单 (按 `<name>@<marketplace>` 匹配)。
+        const candidateDefaultEnabled =
+          candidate.defaultEnabled ||
+          (request.officialPluginsEnabledByDefault?.has(loaded.id) ?? false);
+        const enabled = resolveEnabled(request.config, loaded.id, candidateDefaultEnabled);
+        const dataPath = join(dataRoot, sanitizePluginId(loaded.id));
+        // 只从启用后解析出的 component.mcpServers 生成 mcpServerNames，
+        // 未启用插件的内置 MCP 就会在管理页完全不可见。这里先读取声明名给 UI 只读展示，
+        // 实际 runtime 注入仍只使用 enabled 分支解析出的 component.mcpServers。
+        const mcpServerDefinitions = loadPluginMcpServerDefinitions({ diagnostics, loaded });
+        const hooksRunnable = canRunPluginHooks(loaded);
+        const hookInspection = inspectPluginHooks({
           dataPath,
-          enabled,
-          Object.keys(mcpServerDefinitions),
-          request.config.options[loaded.id] ?? {},
-        ),
-      );
+          diagnostics,
+          loaded,
+          runnable: hooksRunnable,
+        });
+        const component = enabled
+          ? resolveEnabledComponents({
+              dataPath,
+              diagnostics,
+              env: request.env ?? {},
+              hookEvents: hooksRunnable ? hookInspection.events : {},
+              hookDetails: hookInspection.details,
+              loaded,
+              mcpServerDefinitions,
+              options: request.config.options[loaded.id] ?? {},
+              priority,
+              workingDirectory: request.workingDirectory,
+            })
+          : emptyComponents(hookInspection.details);
+        priority += PRIORITY_STEP;
+
+        Object.assign(mcpServers, component.mcpServers);
+        mergeHookEvents(hooks, component.hooks);
+        skillRoots.push(...component.skillRoots);
+        commandRoots.push(...component.commandRoots);
+        plugins.push(
+          createPluginMetadata(
+            loaded,
+            component,
+            dataPath,
+            enabled,
+            Object.keys(mcpServerDefinitions),
+            request.config.options[loaded.id] ?? {},
+          ),
+        );
+      } catch (error) {
+        // 仅透传显式取消信号；单个插件在读取/物化/初始化阶段的任何异常（权限、坏软链、
+        // dataPath 冲突等）均隔离为该插件的 error 诊断，禁止中断整批发现或拖垮应用启动。
+        throwIfAborted(options);
+        diagnostics.push({
+          code: "plugin_manifest_invalid",
+          message: error instanceof Error ? error.message : `Failed to load plugin: ${candidate.rootPath}`,
+          path: loaded?.manifestPath ?? candidate.rootPath,
+          ...(loaded ? { pluginId: loaded.id } : {}),
+          severity: "error",
+        });
+      }
     }
 
     return {
@@ -262,12 +281,34 @@ export class NodePluginAdapter implements PluginPort {
         source: "official" as const,
       })),
     );
+    // 存量冻结只针对官方市场（P19）：只发现 zcode-plugins-official 的安装记录，
+    // 个人市场的记录不再被发现（其 cache 目录原样保留在磁盘上，P17）。
     for (const installed of listInstalledPluginRecords(request.storageRoot)) {
+      if (!isOfficialMarketplaceId(installed.marketplace)) continue;
       candidates.push({
         defaultEnabled: false,
         marketplace: installed.marketplace,
         rootPath: resolveInstalledPluginRoot(request.storageRoot, installed),
         source: "cache",
+      });
+    }
+    // 扩展插件（P22–P26）：每个子目录一个插件，不经市场解析；缺省停用（defaultEnabled false，
+    // 且不在 officialPluginsEnabledByDefault 名单里），其余读取与校验与上面几类候选同一条管线。
+    for (const rootPath of listExtensionPluginRoots(request.storageRoot, {
+      onScanError: (error, extensionsRoot) =>
+        diagnostics.push({
+          code: "plugin_root_not_found",
+          message: error instanceof Error ? error.message : `Failed to scan ${extensionsRoot}`,
+          path: extensionsRoot,
+          severity: "warning",
+        }),
+      shouldAbort: () => throwIfAborted(options),
+    })) {
+      candidates.push({
+        defaultEnabled: false,
+        marketplace: ZCODE_EXTENSION_PLUGIN_MARKETPLACE,
+        rootPath,
+        source: "extension",
       });
     }
     return candidates;
@@ -327,6 +368,10 @@ function createPluginMetadata(
     rootPath: loaded.rootPath,
     skillCount: component.skillCount,
     skillRootCount: component.skillRoots.length,
+    // 区块 2：声明段投影随元数据下发；运行时资格裁决在 extension-tool-loader（E2-1）。
+    ...(loaded.manifest.tools ? { tools: loaded.manifest.tools } : {}),
+    // 区块 3：ui 声明段投影随元数据下发；沙箱挂载与桥能力裁决在 UI 宿主（spec U3-14）。
+    ...(loaded.manifest.ui ? { ui: loaded.manifest.ui } : {}),
     source: loaded.source,
     userConfig: loaded.manifest.userConfig,
     version: loaded.manifest.version,
@@ -906,17 +951,27 @@ function loadPlugin(
 
   const manifestPath = findManifest(candidate.rootPath);
   if (!manifestPath) {
+    // 扩展目录里放了非插件目录（无清单）：跳过即可，不当作错误级问题（验收场景 12）。
     diagnostics.push({
       code: "plugin_manifest_not_found",
       message: `Plugin manifest not found: ${candidate.rootPath}`,
       path: candidate.rootPath,
-      severity: "error",
+      severity: candidate.source === "extension" ? "warning" : "error",
     });
     return null;
   }
 
   const manifest = readManifest(manifestPath, diagnostics);
   if (!manifest) return null;
+  const pluginId = `${manifest.name}@${candidate.marketplace}`;
+  // 扩展声明段是清单的一部分，读取后立即按同一规则校验并写回（段级 / 条目级隔离）。
+  applyPluginExtensionDeclarations(manifest, {
+    diagnostics,
+    manifest: manifest as unknown as Record<string, unknown>,
+    manifestPath,
+    pluginId,
+    rootPath: candidate.rootPath,
+  });
   return {
     id: `${manifest.name}@${candidate.marketplace}`,
     manifest,

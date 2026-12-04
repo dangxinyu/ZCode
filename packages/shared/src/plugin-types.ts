@@ -59,9 +59,8 @@ export interface PluginsCapability {
   reason?: "desktop_only" | "missing_cli";
 }
 
+/** 市场订阅已下线：legacy 投影只剩已安装列表与能力位。 */
 export interface PluginsOverviewResult {
-  marketplaces: PluginMarketplaceSummary[];
-  availablePlugins: AvailablePluginSummary[];
   installedPlugins: InstalledPluginSummary[];
   capability: PluginsCapability;
 }

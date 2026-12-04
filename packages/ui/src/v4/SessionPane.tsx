@@ -43,6 +43,9 @@ import type {
   V4ConversationFileChangesResult,
 } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
+import { FEATURE_DISTILL_DISPATCH_INSTRUCTION } from "@/feature-knowledge/distillInstruction.js";
+import { useFeatureKnowledgeDistillStore } from "@/store/featureKnowledgeDistillStore.js";
+import { useFeatureAnalysisStore } from "@/store/featureKnowledgeAnalysisStore.js";
 import {
   getConversationShareErrorDetails,
   resolveConversationShareFallbackIssueCode,
@@ -129,7 +132,8 @@ import { projectPendingGuideQueue } from "@/v4/pendingGuideProjection.js";
 import { ConversationQuotaBanner } from "@/v4/ConversationQuotaBanner.js";
 import { PendingCommandRecoveryBanner } from "@/v4/PendingCommandRecoveryBanner.js";
 import { WorkspaceHookPendingBanner } from "@/v4/WorkspaceHookPendingBanner.js";
-import { ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
+import { ConversationStatusPanel, ComposerStatusRow } from "@/v4/ConversationStatusPanel.js";
+import { AgentRuntimeExitBanner, useAgentRuntimeExitNotice } from "@/v4/AgentRuntimeExitBanner.js";
 import { SessionSubscriptionErrorPanel } from "@/v4/SessionSubscriptionErrorPanel.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
 import { OrchestrationPlanPage } from "@/OrchestrationPlanPage.js";
@@ -165,10 +169,6 @@ import {
 import { buildConversationTurnRenderUnits } from "@/v4/conversationTurnRenderUnits.js";
 import { buildConversationTurnNavigatorItems } from "@/v4/conversationTurnNavigatorHelpers.js";
 import { SessionPluginReferenceIconBoundary } from "@/v4/SessionPluginReferenceIconProvider.js";
-import {
-  resolveConversationStatusPanelVariant,
-  shouldUseConversationStatusPanelInlineLayout,
-} from "@/v4/conversationLayout.js";
 import {
   buildConversationStatusPanelModel,
   resolveSoleRunningWorkflowRunTarget,
@@ -286,6 +286,9 @@ import {
   dispatchConversationSelectionAdd,
   type ConversationSelectionReference,
 } from "@/lib/conversationSelectionReference.js";
+import { ExtensionComposerStrip } from "@/extensionPanels/ExtensionComposerStrip.js";
+import { ExtensionDraftShortcutRow } from "@/extensionPanels/ExtensionDraftEntries.js";
+import { ExtensionFloatingLayer } from "@/extensionPanels/ExtensionFloatingLayer.js";
 
 export interface SessionPaneProps {
   paneId: string;
@@ -1249,6 +1252,7 @@ export function SessionPane({
     modelSelectionService,
   });
 
+  const activeSessionConfig = snapshot?.sessionId === sessionId ? snapshot.config : null;
   // Composer 保存下一次 Submission 的 renderer intent；prewarm session 仅承载草稿预热。
   const {
     composerDraft,
@@ -1269,7 +1273,7 @@ export function SessionPane({
     workspaceIdentity,
     provider,
     sessionId,
-    sessionConfig: snapshot?.sessionId === sessionId ? snapshot.config : null,
+    sessionConfig: activeSessionConfig,
     agentStartupAllowed: draftAgentStartupAllowed,
     modelSelectionService,
   });
@@ -1999,7 +2003,12 @@ export function SessionPane({
       const childSessionId = await createSelectionSideChat(pendingKey, async () => {
         const ack = await dispatchCommand(
           "createSelectionSideSession",
-          { firstInput: { text, ...(modelSelection ? { modelSelection } : {}) } },
+          {
+            firstInput: {
+              text,
+              ...(modelSelection ? { modelSelection } : {}),
+            },
+          },
           sessionId,
           undefined,
           undefined,
@@ -2103,10 +2112,22 @@ export function SessionPane({
     // 关键词固定同时包含中英文别名，任一 locale 下输入 side / btw / 辅助 都能搜到。
     // `/btw` 是 `/side` 的等价别名，适配不同用户输入习惯，面板中各自独立展示。
     const sharedKeywords = ["side", "btw", "side chat", "auxiliary", "辅助对话", "辅助", "侧边"];
-    const description = intl.formatMessage({ id: "chat.slash.app.side.description" });
+    const description = intl.formatMessage({
+      id: "chat.slash.app.side.description",
+    });
     return [
-      { value: "side", description, keywords: sharedKeywords, run: openNewSelectionSideChat },
-      { value: "btw", description, keywords: sharedKeywords, run: openNewSelectionSideChat },
+      {
+        value: "side",
+        description,
+        keywords: sharedKeywords,
+        run: openNewSelectionSideChat,
+      },
+      {
+        value: "btw",
+        description,
+        keywords: sharedKeywords,
+        run: openNewSelectionSideChat,
+      },
     ].filter((command) => !cliSlashCommandNames.has(command.value));
   }, [
     cliSlashCommandNames,
@@ -2738,14 +2759,21 @@ export function SessionPane({
           }
         }
         const draftConfigPayload = buildDraftCreateConfigPayload(
-          { ...draftConfigRef.current, modelSelection: submission.modelSelection },
+          {
+            ...draftConfigRef.current,
+            modelSelection: submission.modelSelection,
+          },
           appFollowupMode,
         );
         // 视觉委托模型不进 createSession config（覆盖面不消费）；该 slash 路径的
         // 委托值随 dispatchSlashCommand 内部 sendText payload 的 ...submission 携带。
         const createAck = await dispatchSubmissionCommand(
           "createSession",
-          { workspaceId: workspaceKey, ...draftConfigPayload, ...orchestrationCreatePayload },
+          {
+            workspaceId: workspaceKey,
+            ...draftConfigPayload,
+            ...orchestrationCreatePayload,
+          },
           null,
         );
         if (createAck.status !== "accepted") {
@@ -2821,7 +2849,10 @@ export function SessionPane({
         // fallback 有 prewarm 投影时必须以 Agent 当前配置为 base；只有从未拿到投影
         // 才使用冻结的初始化元组。否则 provider fallback 后会把 localStorage 旧模型重新写回。
         const draftConfigPayload = buildDraftCreateConfigPayload(
-          { ...draftConfigRef.current, modelSelection: submission.modelSelection },
+          {
+            ...draftConfigRef.current,
+            modelSelection: submission.modelSelection,
+          },
           appFollowupMode,
         );
         if (readyAttachments.length === 0 && !sharedContextRefs?.length) {
@@ -2860,7 +2891,11 @@ export function SessionPane({
         // 不做任何附件上传，也不会让非 ready 附件绕过 composer 门禁。
         const createAck = await dispatchSubmissionCommand(
           "createSession",
-          { workspaceId: workspaceKey, ...draftConfigPayload, ...orchestrationCreatePayload },
+          {
+            workspaceId: workspaceKey,
+            ...draftConfigPayload,
+            ...orchestrationCreatePayload,
+          },
           null,
         );
         if (createAck.status !== "accepted") {
@@ -3640,6 +3675,57 @@ export function SessionPane({
     [dispatchSlashCommand, sessionId],
   );
 
+  // 功能点知识库「提炼」：向当前会话发派发指令，主 agent 用 Agent 工具派内联后台子智能体跑提炼
+  // （spec: feature-knowledge.md）。内联子智能体没有 host 直接派生入口，只能经当前会话模型触发，
+  // 故不另开 session；提案落库后仍由确认 dialog 人闸。
+  const handleDistill = useCallback(() => {
+    if (!sessionId) return;
+    void (async () => {
+      try {
+        const result = await handleSendText(FEATURE_DISTILL_DISPATCH_INSTRUCTION);
+        if (result === "sent") {
+          useFeatureAnalysisStore.getState().record({
+            sessionId,
+            workspacePath,
+            ...(workspaceIdentity ? { workspaceIdentity } : {}),
+            kind: "distill",
+            label: intl.formatMessage({ id: "knowledge.analyzingDistill" }),
+            startedAt: Date.now(),
+          });
+          toast(intl.formatMessage({ id: "knowledge.distillDispatched" }), {
+            variant: "info",
+          });
+        } else {
+          toast(intl.formatMessage({ id: "knowledge.distillDispatchFailed" }), {
+            variant: "warning",
+          });
+        }
+      } catch (error) {
+        logger.warn("[feature-knowledge] 提炼指令发送失败", { error });
+        toast(intl.formatMessage({ id: "knowledge.distillDispatchFailed" }), {
+          variant: "warning",
+        });
+      }
+    })();
+  }, [sessionId, handleSendText, intl]);
+
+  // 归属纠正等 dialog 动作经此把手复用 pane 唯一发送路径（store 桥接，spec: feature-knowledge.md）。
+  const sendDistillInstruction = useCallback(
+    async (text: string, explicit?: ComposerSubmissionConfig) => {
+      // 新会话 pane 刚挂载时 composer 草稿还没有模型/模式配置，submission 为 null 会被 blocked；
+      // 等配置就绪（bounded 8s）并显式携带，避免首条指令静默丢失（2026-11-25 bug）。
+      const deadline = Date.now() + 8000;
+      let submission = explicit ?? createSubmissionFromComposer();
+      while (!submission && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        submission = createSubmissionFromComposer();
+      }
+      if (!submission) return false;
+      return (await handleSendText(text, { submission })) === "sent";
+    },
+    [createSubmissionFromComposer, handleSendText],
+  );
+
   // 误停排障需要区分按钮与 Esc；普通 info 在生产禁用，必须走生命周期日志。
   const handleStop = useCallback(
     (source: "button" | "escape") => {
@@ -3773,6 +3859,16 @@ export function SessionPane({
   const queueEditActiveForCurrentComposer =
     queueEditOperation?.sessionId === sessionId && queueEditOperation.workspaceKey === workspaceKey;
   const errored = sessionId !== null && state.status === "error";
+  // runtime 不在线（崩溃后重连中或重连失败）时，旧快照里的运行项已经没有执行者：
+  // 停止入口隐藏；重连后的 CLI 投影给出真正的终态。
+  const runtimeOffline = sessionId !== null && snapshot !== null && state.status !== "live";
+  const runtimeExitNotice = useAgentRuntimeExitNotice({
+    workspacePath,
+    workspaceIdentity,
+  });
+  const runtimeExitBanner = runtimeExitNotice.exit ? (
+    <AgentRuntimeExitBanner exit={runtimeExitNotice.exit} onDismiss={runtimeExitNotice.dismiss} />
+  ) : null;
   useSessionSubscriptionErrorTelemetry({
     supervisor: conversationTelemetry,
     sessionId,
@@ -4009,22 +4105,8 @@ export function SessionPane({
     runningWorkflowCount,
     soleRunningWorkflowRunTarget,
   ]);
-  const statusPanelVariant = resolveConversationStatusPanelVariant({
-    variantOverride: effectiveSummaryPanelVariantOverride,
-  });
-  // 若只有 status panel 内部知道自动展开态，而 timeline/composer 未同步调整布局，
-  // 宽屏下就会出现面板覆盖内容。因此外层布局也必须使用同一展开状态。
-  const shouldUseStatusPanelInlineLayout =
-    !isDraft &&
-    shouldUseConversationStatusPanelInlineLayout({
-      hasContent: statusPanelModel.hasContent,
-      variant: statusPanelVariant,
-    });
-  const statusPanelLayout = !shouldUseStatusPanelInlineLayout
-    ? "none"
-    : statusPanelVariant === "auto"
-      ? "auto"
-      : "inline";
+  // 状态面板已按官方接线移入底部 dock（composer 上方），不再浮在转录区右上角；
+  // timeline 不再需要为浮层面板预留横向偏移（summaryPanelLayout 恒为 none）。
   const controlLastError = snapshot?.control.lastError ?? null;
   const controlLastErrorKey = controlLastError
     ? createSessionErrorKey(snapshot?.sessionId ?? sessionId, controlLastError)
@@ -4055,6 +4137,47 @@ export function SessionPane({
     (quotaBanner.takesOverError ? null : projectedComposerError);
   useEffect(() => {
     setSendSubmissionError(null);
+  }, [sessionId]);
+  // 头部「提炼」入口桥接（spec: feature-knowledge.md）：仅 focused 且会话已有内容、非只读时
+  // 登记控制器，头部按 activeSessionId 哑渲染；发送仍唯一走 handleDistill。空会话/草稿不登记
+  // → 头部隐藏。用 getState() 取动作，避免 pane 订阅 store 造成回环。
+  const distillHasConversation = (snapshot?.rows.totalCount ?? 0) > 0;
+  const distillDisabled =
+    connecting ||
+    draftRuntimeRebuilding ||
+    queueEditActiveForCurrentComposer ||
+    quotaBanner.state.blocksSubmit;
+  useEffect(() => {
+    const store = useFeatureKnowledgeDistillStore.getState();
+    // 空会话也登记把手：文档分析等动作会新建会话并经把手发首条指令；
+    // 头部提炼按钮仍靠 disabled（无对话内容）隐藏意图，不在这里拦发送。
+    if (focused && sessionId && !readOnly) {
+      useFeatureKnowledgeDistillStore.setState({
+        activeSessionId: sessionId,
+        activeWorkspacePath: workspacePath,
+        activeModelSelection: activeSessionConfig?.modelSelection ?? null,
+      });
+      store.register(sessionId, {
+        disabled: distillDisabled || !distillHasConversation,
+        requestDistill: handleDistill,
+        sendInstruction: sendDistillInstruction,
+      });
+    } else if (sessionId) {
+      store.unregister(sessionId);
+    }
+  }, [
+    focused,
+    sessionId,
+    readOnly,
+    distillHasConversation,
+    distillDisabled,
+    handleDistill,
+    sendDistillInstruction,
+  ]);
+  useEffect(() => {
+    return () => {
+      if (sessionId) useFeatureKnowledgeDistillStore.getState().unregister(sessionId);
+    };
   }, [sessionId]);
   const handleDismissComposerError = useCallback(() => {
     if (draftModelReadinessError) {
@@ -4338,7 +4461,10 @@ export function SessionPane({
       // 按 product turn 身份整轮移除：service 的 issue 已带 productTurnId，
       // 不再用 turnOrdinal 索引 UI 的 per-query 列表（两套编号会错位）。
       deselectShareProductTurn(sessionId, productTurnId);
-      updateShareDockState(sessionId, { disclosureAccepted: false, error: null });
+      updateShareDockState(sessionId, {
+        disclosureAccepted: false,
+        error: null,
+      });
     },
     [deselectShareProductTurn, sessionId, updateShareDockState],
   );
@@ -4396,7 +4522,10 @@ export function SessionPane({
     (rowId: number) => {
       if (sessionId) toggleShareRow(sessionId, rowId);
       if (sessionId) {
-        updateShareDockState(sessionId, { disclosureAccepted: false, error: null });
+        updateShareDockState(sessionId, {
+          disclosureAccepted: false,
+          error: null,
+        });
       }
     },
     [sessionId, toggleShareRow, updateShareDockState],
@@ -4458,80 +4587,190 @@ export function SessionPane({
 
   // subagent 右侧 child tab 是观察视图；复用普通 SessionPane 时
   // 若仍创建 composer，会让用户误以为可以直接向 child session 继续输入。
-  const composerNode = readOnly ? null : (
-    <ConversationComposer
-      key="conversation-composer"
-      // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
-      snapshot={snapshot}
-      sessionId={sessionId}
-      // 草稿 taskId 仍为 null，但 prewarm 已经拥有独立 AgentRuntime。
-      // 只给 Skill catalog 下发 effective id，避免 UI 扫到 prewarm runtime 尚未加载的新 Skill。
-      skillCatalogSessionId={effectiveSessionId}
-      onSetPinnedSkills={handleDraftSetPinnedSkills}
-      draftMode={isDraft}
-      draftConfig={draftConfig}
-      composerDraft={composerDraft}
-      replaceComposerDraft={replaceComposerDraft}
-      submissionReady={composerSubmissionReady}
-      updateComposerContent={updateComposerContent}
-      createSubmissionFromComposer={createSubmissionFromComposer}
-      contextHeader={isDraft ? draftComposerHeader : undefined}
-      centered={isDraft}
-      blockingRequestId={blockingInteractionId}
-      listenAddToChatEvents={focused}
-      externalTextInsertRequest={focused && sessionId === null ? composerTextInsertRequest : null}
-      onExternalTextInsertApplied={handleExternalTextInsertApplied}
-      autoFocusEnabled={focused}
-      disabled={
-        connecting ||
-        draftRuntimeRebuilding ||
-        queueEditActiveForCurrentComposer ||
-        quotaBanner.state.blocksSubmit
-      }
+  const showQuotaBanner =
+    quotaBanner.state.visible &&
+    !quotaBanner.dismissed &&
+    (!projectedComposerError || quotaBanner.takesOverError || quotaBanner.state.blocksSubmit);
+  // 官方 statusCapsules 接线：状态面板经 ComposerStatusRow 渲染在 composer 上方。
+  // 本仓库沿用既有摘要/分区面板模型：dock 内正常流渲染（static 覆盖浮层定位），
+  // 缺省收起为摘要胶囊（mini），显式展开时分区在 dock 内展开。
+  const statusCapsules = !isDraft ? (
+    <ConversationStatusPanel
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
-      remoteSessionId={remoteSessionId ?? undefined}
-      modelSelectionView={modelSelectionView}
-      modelSelectionState={modelSelectionRead.state}
-      modelSelectionReload={modelSelectionRead.reload}
-      attachmentSessionId={effectiveSessionId}
-      attachmentPut={attachmentPut}
-      onRuntimeRestart={onRuntimeRestart}
-      onRuntimeLifecycle={onRuntimeLifecycle}
-      provider={provider}
-      telemetryDraftConfig={telemetryDraftConfig}
-      telemetryVisible={telemetryVisible && conversationTelemetryForegroundEnabled}
-      readPlanIdentitySnapshot={readPlanIdentitySnapshot}
-      onSendText={handleSendText}
-      onDraftStateChange={handleComposerDraftStateChange}
-      composerRestoreRequest={composerRestoreRequest}
-      onComposerRestoreApplied={handleComposerRestoreApplied}
-      onStop={handleStopFromButton}
-      onSelectModel={handleSelectModel}
-      onSelectThought={handleSelectThought}
-      onSwitchMode={handleSwitchMode}
-      onOpenRunningBackgroundWorks={
-        sessionId && runningBackgroundWorkCount > 0 ? handleOpenRunningBackgroundWorks : undefined
+      gitSummary={gitSummary}
+      gitDirtyFileCount={gitDirtyFileCount}
+      gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
+      gitWorktreeChangeSummary={gitWorktreeChangeSummary}
+      activeTaskChangeSummary={activeTaskChangeSummary}
+      goal={selectionSideChat ? null : (snapshot?.goal ?? null)}
+      sessionPlans={state.sessionPlans}
+      plan={snapshot?.plan ?? null}
+      backgroundWorks={snapshot?.backgroundWorks ?? []}
+      runningSubagents={subagents.running}
+      subagentSessionIds={subagents.childSessionIds}
+      workflowRuns={snapshot?.workflowRuns?.runs ?? []}
+      endedSubagentCount={subagents.endedTotal}
+      rootSessionId={rootSessionId ?? sessionId ?? undefined}
+      parentSessionId={sessionId ?? undefined}
+      layoutMode="none"
+      className="static px-0 pt-0"
+      summaryPanelVariantOverride={effectiveSummaryPanelVariantOverride ?? "mini"}
+      onVariantChange={handleSummaryPanelVariantChange}
+      terminalSectionOpen={terminalSectionOpen}
+      onTerminalSectionOpenChange={setTerminalSectionOpen}
+      agentSectionOpen={agentSectionOpen}
+      onAgentSectionOpenChange={setAgentSectionOpen}
+      workflowSectionOpen={workflowSectionOpen}
+      onWorkflowSectionOpenChange={setWorkflowSectionOpen}
+      onRefreshGit={onRefreshGit}
+      onOpenGitReview={onOpenGitReview}
+      onPauseGoal={
+        !readOnly && !selectionSideChat && snapshot?.availability.pauseGoal.allowed
+          ? handlePauseGoal
+          : undefined
       }
-      backgroundWorkOpenTarget={soleRunningWorkflowRunTarget ? "workflow-run" : "panel"}
-      // 父轮结束后 subagents.running 的目录投影可能短暂落后于仍为 running 的
-      // backgroundWorks；Composer 若直接读目录会提前隐藏 Agent 入口。这里复用状态面板按
-      // childSessionId 精确回退后的计数，让两个入口共享同一份运行态真值。
-      runningSubagentCount={runningAgentCount}
-      onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
-      onSendCompressionCommand={handleSendCompressionCommand}
-      error={composerError}
-      onDismissError={handleDismissComposerError}
-      onOpenModelSettings={handleOpenModelSettings}
-      onOpenModelUpgrade={handleOpenModelUpgrade}
-      onOpenCodeViewer={onOpenCodeViewer}
-      suppressGoalCommands={selectionSideChat}
-      appSlashCommands={appSlashCommands}
-      onDropTargetControllerChange={handleDropTargetControllerChange}
+      onResumeGoal={
+        !readOnly && !selectionSideChat && snapshot?.availability.resumeGoal.allowed
+          ? handleResumeGoal
+          : undefined
+      }
+      onOpenPlanDetail={onOpenPlanDetail ? handleOpenPlanDetail : undefined}
+      onOpenBackgroundBash={
+        onOpenBackgroundBash && sessionId
+          ? (work) =>
+              onOpenBackgroundBash({
+                workspacePath,
+                workspaceIdentity: workspaceIdentity ?? undefined,
+                remoteSessionId: remoteSessionId ?? undefined,
+                rootSessionId: rootSessionId ?? sessionId,
+                sessionId,
+                workId: work.workId,
+                title: work.title,
+              })
+          : undefined
+      }
+      onCancelBackgroundWork={readOnly || runtimeOffline ? undefined : handleCancelBackgroundWork}
+      onOpenSubagentSession={onOpenSubagentSession ? handleOpenSubagentSession : undefined}
+      onOpenSubagentDirectory={onOpenSubagentDirectory ? handleOpenSubagentDirectory : undefined}
+      onOpenWorkflowRun={
+        onOpenWorkflowRun && sessionId ? handleOpenWorkflowRunFromPanel : undefined
+      }
+      endedWorkflowRunCount={endedWorkflowRunCount}
+      onOpenWorkflowRunDirectory={
+        onOpenWorkflowRunDirectory ? handleOpenWorkflowRunDirectoryFromPanel : undefined
+      }
     />
-  );
+  ) : null;
   const pendingGuideProjection = snapshot ? projectPendingGuideQueue(snapshot.queue) : null;
-  const conversationBottomDockContent = readOnly ? null : shareActive && sessionId ? (
+  // 子组件返回 null 不会让 React 元素变成假值；用同一可见队列控制内容和阻塞态外层留白。
+  const visibleQueue = pendingGuideProjection?.visibleQueue ?? snapshot?.queue;
+  const queueNode =
+    sessionId && visibleQueue && visibleQueue.items.length > 0 ? (
+      <ConversationQueuePanel
+        key="conversation-queue"
+        queue={visibleQueue}
+        onDeleteItem={handleDeleteQueueItem}
+        onEditItem={handleEditQueueItem}
+        pendingEditQueueItemId={
+          queueEditActiveForCurrentComposer ? queueEditOperation.queueItemId : null
+        }
+        onSendNow={handleSendQueuedNow}
+        onMoveItem={handleReorderQueueItem}
+        onResume={handleResumeQueue}
+      />
+    ) : null;
+  const composerNode = readOnly ? null : (
+    <>
+      <ConversationComposer
+        statusContent={
+          showQuotaBanner ? null : (
+            <>
+              {statusCapsules}
+              {/* 区块 3：composer-strip 槽位 = 状态胶囊同排的插件气泡入口（视觉终版）。 */}
+              <ExtensionComposerStrip
+                workspacePath={workspacePath}
+                workspaceIdentity={workspaceIdentity}
+                sessionId={sessionId}
+              />
+            </>
+          )
+        }
+        queueContent={blockingInteractionId ? null : queueNode}
+        key="conversation-composer"
+        // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
+        snapshot={snapshot}
+        sessionId={sessionId}
+        // 草稿 taskId 仍为 null，但 prewarm 已经拥有独立 AgentRuntime。
+        // 只给 Skill catalog 下发 effective id，避免 UI 扫到 prewarm runtime 尚未加载的新 Skill。
+        skillCatalogSessionId={effectiveSessionId}
+        onSetPinnedSkills={handleDraftSetPinnedSkills}
+        draftMode={isDraft}
+        draftConfig={draftConfig}
+        composerDraft={composerDraft}
+        replaceComposerDraft={replaceComposerDraft}
+        submissionReady={composerSubmissionReady}
+        updateComposerContent={updateComposerContent}
+        createSubmissionFromComposer={createSubmissionFromComposer}
+        contextHeader={isDraft ? draftComposerHeader : undefined}
+        centered={isDraft}
+        blockingRequestId={blockingInteractionId}
+        listenAddToChatEvents={focused}
+        externalTextInsertRequest={focused && sessionId === null ? composerTextInsertRequest : null}
+        onExternalTextInsertApplied={handleExternalTextInsertApplied}
+        autoFocusEnabled={focused}
+        disabled={
+          connecting ||
+          draftRuntimeRebuilding ||
+          queueEditActiveForCurrentComposer ||
+          quotaBanner.state.blocksSubmit
+        }
+        workspacePath={workspacePath}
+        workspaceIdentity={workspaceIdentity}
+        remoteSessionId={remoteSessionId ?? undefined}
+        modelSelectionView={modelSelectionView}
+        modelSelectionState={modelSelectionRead.state}
+        modelSelectionReload={modelSelectionRead.reload}
+        attachmentSessionId={effectiveSessionId}
+        attachmentPut={attachmentPut}
+        onRuntimeRestart={onRuntimeRestart}
+        onRuntimeLifecycle={onRuntimeLifecycle}
+        provider={provider}
+        telemetryDraftConfig={telemetryDraftConfig}
+        telemetryVisible={telemetryVisible && conversationTelemetryForegroundEnabled}
+        readPlanIdentitySnapshot={readPlanIdentitySnapshot}
+        onSendText={handleSendText}
+        onDraftStateChange={handleComposerDraftStateChange}
+        composerRestoreRequest={composerRestoreRequest}
+        onComposerRestoreApplied={handleComposerRestoreApplied}
+        onStop={handleStopFromButton}
+        onSelectModel={handleSelectModel}
+        onSelectThought={handleSelectThought}
+        onSwitchMode={handleSwitchMode}
+        onOpenRunningBackgroundWorks={
+          sessionId && runningBackgroundWorkCount > 0 ? handleOpenRunningBackgroundWorks : undefined
+        }
+        backgroundWorkOpenTarget={soleRunningWorkflowRunTarget ? "workflow-run" : "panel"}
+        // 父轮结束后 subagents.running 的目录投影可能短暂落后于仍为 running 的
+        // backgroundWorks；Composer 若直接读目录会提前隐藏 Agent 入口。这里复用状态面板按
+        // childSessionId 精确回退后的计数，让两个入口共享同一份运行态真值。
+        runningSubagentCount={runningAgentCount}
+        onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
+        onSendCompressionCommand={handleSendCompressionCommand}
+        error={composerError}
+        onDismissError={handleDismissComposerError}
+        onOpenModelSettings={handleOpenModelSettings}
+        onOpenModelUpgrade={handleOpenModelUpgrade}
+        onOpenCodeViewer={onOpenCodeViewer}
+        suppressGoalCommands={selectionSideChat}
+        appSlashCommands={appSlashCommands}
+        onDropTargetControllerChange={handleDropTargetControllerChange}
+      />
+    </>
+  );
+  const conversationBottomDockContent = readOnly ? (
+    <ComposerStatusRow key={sessionId}>{statusCapsules}</ComposerStatusRow>
+  ) : shareActive && sessionId ? (
     shareInSelectionStage ? (
       <ConversationShareSelectionDock
         selectedCount={selectedShareRowIds.size}
@@ -4588,9 +4827,7 @@ export function SessionPane({
     )
   ) : (
     <>
-      {quotaBanner.state.visible &&
-      !quotaBanner.dismissed &&
-      (!projectedComposerError || quotaBanner.takesOverError || quotaBanner.state.blocksSubmit) ? (
+      {showQuotaBanner ? (
         <ConversationQuotaBanner
           state={quotaBanner.state}
           onShown={quotaBanner.markShown}
@@ -4603,6 +4840,7 @@ export function SessionPane({
           onDismiss={quotaBanner.dismiss}
         />
       ) : null}
+      {runtimeExitBanner}
       {recoverableCommand ? (
         <PendingCommandRecoveryBanner
           entry={recoverableCommand}
@@ -4620,20 +4858,6 @@ export function SessionPane({
           admission={snapshot.workspaceHookAdmission}
         />
       ) : null}
-      {sessionId && snapshot ? (
-        <ConversationQueuePanel
-          key="conversation-queue"
-          queue={pendingGuideProjection?.visibleQueue ?? snapshot.queue}
-          onDeleteItem={handleDeleteQueueItem}
-          onEditItem={handleEditQueueItem}
-          pendingEditQueueItemId={
-            queueEditActiveForCurrentComposer ? queueEditOperation.queueItemId : null
-          }
-          onSendNow={handleSendQueuedNow}
-          onMoveItem={handleReorderQueueItem}
-          onResume={handleResumeQueue}
-        />
-      ) : null}
       {/* v4 权限/问答等待态只是 runtime 的阻塞交互，必须和 composer
           共享 timeline bottom dock；渲染在 SessionPane 外层会脱离主列宽度并挤占下半屏。 */}
       {sessionId && snapshot ? (
@@ -4647,6 +4871,9 @@ export function SessionPane({
           snapshot={snapshot}
         />
       ) : null}
+      {/* 阻塞交互只隐藏编辑器；队列是已接纳输入，必须仍可管理。
+          独立展示时抵消队列衔接输入框的负边距，不改变原命令或数据归属。 */}
+      {blockingInteractionId && queueNode ? <div className="pb-7">{queueNode}</div> : null}
       {composerNode}
       {/* 办公模式显示主动任务推荐；编程模式保留原有小型场景入口。 */}
       {isDraft && (!isOfficeMode || sharedSettings?.proactiveSuggestionsEnabled === true) ? (
@@ -4662,6 +4889,17 @@ export function SessionPane({
           workspaceIdentity={workspaceIdentity}
           remoteSessionId={remoteSessionId ?? undefined}
           isDesktop={isDesktop}
+        />
+      ) : null}
+      {/* 区块 3：draft-shortcut 插件槽位——新建任务页输入框下方，与官方快捷入口同一配方；
+          排在官方快捷入口下方并收窄间距，视觉上归为同一组；没有官方入口时沿用它的间距。 */}
+      {isDraft ? (
+        <ExtensionDraftShortcutRow
+          className={
+            !isOfficeMode || sharedSettings?.proactiveSuggestionsEnabled === true ? "mt-3" : "mt-6"
+          }
+          workspacePath={workspacePath}
+          workspaceIdentity={workspaceIdentity}
         />
       ) : null}
     </>
@@ -4692,6 +4930,16 @@ export function SessionPane({
       onDrop={effectiveDropTargetController?.onDrop}
       className="relative flex h-full min-h-0 flex-col"
     >
+      {/* 区块 3：floating 插件槽位——悬浮小窗（新建任务页全局、会话内会话级），叠在界面之上、可拖动可拉伸。
+          绝对定位不占布局；根节点（relative）即定位容器，必须是它的直接子节点。 */}
+      {workspacePath ? (
+        <ExtensionFloatingLayer
+          workspacePath={workspacePath}
+          workspaceIdentity={workspaceIdentity}
+          // 新建任务页：全局一份；会话内：会话级一份（两边各管各的）。
+          sessionId={isDraft ? null : sessionId}
+        />
+      ) : null}
       {effectiveDropTargetController?.active ? (
         <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-accent/55 backdrop-blur-sm">
           <div className="flex items-center gap-2 rounded-full border border-border bg-accent px-4 py-2 text-ui-base text-foreground shadow-sm">
@@ -4734,75 +4982,6 @@ export function SessionPane({
         {shareActive && shareInSelectionStage && shareDraft?.view === "timeline" && sessionId ? (
           <ConversationShareSelectionReopenTab onOpen={() => showShareSelectionPanel(sessionId)} />
         ) : null}
-        {!isDraft ? (
-          <ConversationStatusPanel
-            workspacePath={workspacePath}
-            workspaceIdentity={workspaceIdentity}
-            gitSummary={gitSummary}
-            gitDirtyFileCount={gitDirtyFileCount}
-            gitWorktreeReviewSourceId={gitWorktreeReviewSourceId}
-            gitWorktreeChangeSummary={gitWorktreeChangeSummary}
-            activeTaskChangeSummary={activeTaskChangeSummary}
-            goal={selectionSideChat ? null : (snapshot?.goal ?? null)}
-            sessionPlans={state.sessionPlans}
-            plan={snapshot?.plan ?? null}
-            backgroundWorks={snapshot?.backgroundWorks ?? []}
-            runningSubagents={subagents.running}
-            workflowRuns={snapshot?.workflowRuns?.runs ?? []}
-            endedSubagentCount={subagents.endedTotal}
-            rootSessionId={rootSessionId ?? sessionId ?? undefined}
-            parentSessionId={sessionId ?? undefined}
-            layoutMode={statusPanelLayout}
-            summaryPanelVariantOverride={effectiveSummaryPanelVariantOverride}
-            onVariantChange={handleSummaryPanelVariantChange}
-            terminalSectionOpen={terminalSectionOpen}
-            onTerminalSectionOpenChange={setTerminalSectionOpen}
-            agentSectionOpen={agentSectionOpen}
-            onAgentSectionOpenChange={setAgentSectionOpen}
-            workflowSectionOpen={workflowSectionOpen}
-            onWorkflowSectionOpenChange={setWorkflowSectionOpen}
-            onRefreshGit={onRefreshGit}
-            onOpenGitReview={onOpenGitReview}
-            onPauseGoal={
-              !readOnly && !selectionSideChat && snapshot?.availability.pauseGoal.allowed
-                ? handlePauseGoal
-                : undefined
-            }
-            onResumeGoal={
-              !readOnly && !selectionSideChat && snapshot?.availability.resumeGoal.allowed
-                ? handleResumeGoal
-                : undefined
-            }
-            onOpenPlanDetail={onOpenPlanDetail ? handleOpenPlanDetail : undefined}
-            onOpenBackgroundBash={
-              onOpenBackgroundBash && sessionId
-                ? (work) =>
-                    onOpenBackgroundBash({
-                      workspacePath,
-                      workspaceIdentity: workspaceIdentity ?? undefined,
-                      remoteSessionId: remoteSessionId ?? undefined,
-                      rootSessionId: rootSessionId ?? sessionId,
-                      sessionId,
-                      workId: work.workId,
-                      title: work.title,
-                    })
-                : undefined
-            }
-            onCancelBackgroundWork={readOnly ? undefined : handleCancelBackgroundWork}
-            onOpenSubagentSession={onOpenSubagentSession ? handleOpenSubagentSession : undefined}
-            onOpenSubagentDirectory={
-              onOpenSubagentDirectory ? handleOpenSubagentDirectory : undefined
-            }
-            onOpenWorkflowRun={
-              onOpenWorkflowRun && sessionId ? handleOpenWorkflowRunFromPanel : undefined
-            }
-            endedWorkflowRunCount={endedWorkflowRunCount}
-            onOpenWorkflowRunDirectory={
-              onOpenWorkflowRunDirectory ? handleOpenWorkflowRunDirectoryFromPanel : undefined
-            }
-          />
-        ) : null}
-
         {readOnly && controlLastError ? (
           <div
             role="alert"
@@ -4892,12 +5071,13 @@ export function SessionPane({
                   <div data-testid={TID_CHAT_EMPTY} className="w-full">
                     <ConversationDraftEmptyState
                       variant={isOrchestrationDraft ? "orchestration" : "default"}
+                      workspacePath={workspacePath}
+                      workspaceIdentity={workspaceIdentity}
                     />
                   </div>
                 ) : null
               }
               centerEmptyStateWithDock={isDraft}
-              summaryPanelLayout={statusPanelLayout}
               conversationFindQuery={!isDraft && focused ? conversationFindQuery : ""}
               conversationFindActiveIndex={!isDraft && focused ? conversationFindActiveIndex : -1}
               conversationFindNavigationRequestId={

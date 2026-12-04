@@ -105,6 +105,8 @@ export interface AppProps {
   workspaceRemoteSessionId?: string;
   workspaceIdentity?: string;
   isWorkspaceVisible?: boolean;
+  /** 知识库在主区开页（侧栏保留不覆盖）；入口在侧栏视图 tab 行，spec: feature-knowledge.md。 */
+  isKnowledgeTabActive?: boolean;
   isDesktop?: boolean;
   isMacDesktop?: boolean;
   isWindowsDesktop?: boolean;
@@ -116,19 +118,18 @@ export interface GitChangeSummary {
   removed: number;
 }
 
-export type WorkspaceMainView = "chat" | "automations" | "plugin-store";
+export type WorkspaceMainView = "chat" | "automations";
 
 export interface WorkspaceShellLayoutProps extends Omit<AppProps, "baseFeedbackService"> {
   workspaceReadOnlyReason?: string;
   workspaceMainView: WorkspaceMainView;
-  pluginStoreOpenVersion: number;
   openAutomationId: string | null;
   openAutomationTab: AutomationsNavigationTab | null;
   onWorkspaceMainViewChange: (view: WorkspaceMainView) => void;
   onOpenAutomationConsumed: () => void;
   handleOpenAutomations: OpenAutomationsMain;
-  handleOpenPluginStore: () => void;
-  handleManageInstalledPlugins: () => void;
+  /** 侧栏「插件」入口：跳设置页的「扩展插件」分区（商店主视图已下线）。 */
+  onOpenExtensionsSettings: () => void;
   workspaceShellZCodeState: WorkspaceShellZCodeState;
   theme: Theme;
   isMacFullscreen: boolean;

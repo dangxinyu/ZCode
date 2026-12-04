@@ -24,9 +24,10 @@ import type {
   ZCodeProcessChildProcess,
   ZCodeMcpListResult,
   ZCodePluginsListResult,
+  ZCodePluginsPanelAssetGetResult,
+  ZCodePluginsPanelDataGetResult,
+  ZCodePluginsPanelDataSetResult,
   ZCodePluginsOverviewResult,
-  ZCodePluginsMarketplaceMutationResult,
-  ZCodePluginsInstallResult,
   ZCodePluginsReferenceCatalogResult,
   ZCodeSkillsReferenceCatalogResult,
   ZCodeWorkflowsDeleteResult,
@@ -35,13 +36,13 @@ import type {
   ZCodeWorkflowsMoveResult,
   ZCodeWorkflowsRunsResult,
   ZCodeWorkflowsUpdateMetaResult,
+  ZCodePluginsInstallResult,
   ZCodePluginsUninstallResult,
   ZCodePluginsRestoreBuiltinResult,
   ZCodePluginsConfigureResult,
   ZCodePluginsDescribeResult,
   ZCodePluginsValidateResult,
   ZCodePluginsSetEnabledResult,
-  ZCodePluginsCancelOperationResult,
   ZCodePluginOperationProgressNotification,
   ZCodeProviderTestModelConnectivityParams,
   ZCodeProviderTestModelConnectivityResult,
@@ -62,6 +63,8 @@ import type {
   ZCodeWorkspacePresentation,
   ZCodeWorkspaceGenerateTextResult,
   ZCodeWorkspaceGenerateTextParams,
+  ZCodeWorkspaceEmbedTextParams,
+  ZCodeWorkspaceEmbedTextResult,
   ZCodeWorkspaceHookTrustGrantResult,
 } from "@zcode/shared";
 import type {
@@ -106,27 +109,23 @@ import { createServiceDescriptor } from "../descriptors.js";
 export * from "./zcodeAgentPluginParams.js";
 export * from "./zcodeAgentWorkflowParams.js";
 import type {
-  ZCodeAgentAddPluginMarketplaceParams,
   ZCodeAgentAutomationIdParams,
-  ZCodeAgentCancelPluginOperationParams,
   ZCodeAgentConfigurePluginParams,
   ZCodeAgentResetPluginConfigParams,
   ZCodeAgentCreateAutomationParams,
   ZCodeAgentDeleteAutomationRunParams,
   ZCodeAgentDescribePluginParams,
-  ZCodeAgentInstallPluginParams,
   ZCodeAgentListMcpServerStatusesParams,
   ZCodeAgentPluginViewParams,
   ZCodeAgentPluginReferenceCatalogParams,
   ZCodeAgentSkillReferenceCatalogParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
-  ZCodeAgentRemovePluginMarketplaceParams,
+  ZCodeAgentInstallPluginParams,
+  ZCodeAgentUpgradePluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
   ZCodeAgentSetPluginEnabledParams,
   ZCodeAgentSetAutomationEnabledParams,
   ZCodeAgentUninstallPluginParams,
-  ZCodeAgentUpdatePluginMarketplaceParams,
-  ZCodeAgentUpdatePluginParams,
   ZCodeAgentUpdateAutomationParams,
   ZCodeAgentValidatePluginParams,
   ZCodeAgentWorkspaceTarget,
@@ -183,6 +182,20 @@ export interface ZCodeAgentRuntimeLifecycleEvent extends ZCodeAgentWorkspaceTarg
   workspaceKey: string;
   runtimeIdentity: ZCodeAgentWorkspaceRuntimeIdentity;
   state: "available" | "unavailable";
+}
+
+/**
+ * runtime 进程意外退出（晚于同一进程的 unavailable，退出码已知）。只用于向用户说明原因；
+ * 回合、子代理的收口由 CLI 投影在重连后给出，界面不据此改写会话状态。
+ */
+export interface ZCodeAgentRuntimeExitedEvent extends ZCodeAgentWorkspaceTarget {
+  workspaceKey: string;
+  runtimeIdentity: ZCodeAgentWorkspaceRuntimeIdentity;
+  exitCode: number | null;
+  signal: string | null;
+  /** `native_out_of_memory`：Windows 0xE0000008，系统可提交内存耗尽。 */
+  cause?: "native_out_of_memory";
+  exitedAt: number;
 }
 
 export type ZCodeAgentCuaPermissionObservation = CuaPermissionObservation &
@@ -326,6 +339,12 @@ export interface ZCodeAgentGenerateWorkspaceTextParams extends ZCodeAgentWorkspa
 
 export interface ZCodeAgentTestModelConnectivityParams extends ZCodeAgentWorkspaceTarget {
   selection: ZCodeProviderTestModelConnectivityParams["selection"];
+  signal?: AbortSignal;
+}
+
+export interface ZCodeAgentEmbedTextParams extends ZCodeAgentWorkspaceTarget {
+  selection: ZCodeWorkspaceEmbedTextParams["selection"];
+  texts: string[];
   signal?: AbortSignal;
 }
 
@@ -610,6 +629,21 @@ export interface IZCodeAgentService {
   ): Promise<ZCodeWorkspaceHookTrustGrantResult>;
   listMcpServerStatuses(params: ZCodeAgentListMcpServerStatusesParams): Promise<ZCodeMcpListResult>;
   listPlugins(params: ZCodeAgentPluginViewParams): Promise<ZCodePluginsListResult>;
+  /** 区块 3：扩展面板 Web 端内容源（桌面走 zcode-ext-panel:// 授权协议，spec U3-3）。 */
+  getPluginPanelAsset(
+    params: ZCodeAgentPluginViewParams & { pluginId: string; path: string },
+  ): Promise<ZCodePluginsPanelAssetGetResult>;
+  /** 区块 3：扩展面板唯一持久化（插件 dataPath 下 ui-panel.json，spec U3-11）。 */
+  getPluginPanelData(
+    params: ZCodeAgentPluginViewParams & { pluginId: string; key: string },
+  ): Promise<ZCodePluginsPanelDataGetResult>;
+  setPluginPanelData(
+    params: ZCodeAgentPluginViewParams & {
+      pluginId: string;
+      key: string;
+      value: unknown;
+    },
+  ): Promise<ZCodePluginsPanelDataSetResult>;
   /**
    * Plugin 对话引用 catalog：session-scoped 只读投影。
    * 走 workspace 级 agent client（session 记录只存在于该进程），不走独立插件管理进程。
@@ -652,21 +686,10 @@ export interface IZCodeAgentService {
   collectLocalRuntimeChildProcesses(
     signal?: AbortSignal,
   ): Promise<ZCodeAgentLocalRuntimeChildProcesses[]>;
-  addPluginMarketplace(
-    params: ZCodeAgentAddPluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  removePluginMarketplace(
-    params: ZCodeAgentRemovePluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  updatePluginMarketplace(
-    params: ZCodeAgentUpdatePluginMarketplaceParams,
-  ): Promise<ZCodePluginsMarketplaceMutationResult>;
-  installPlugin(params: ZCodeAgentInstallPluginParams): Promise<ZCodePluginsInstallResult>;
-  cancelPluginOperation(
-    params: ZCodeAgentCancelPluginOperationParams,
-  ): Promise<ZCodePluginsCancelOperationResult>;
   uninstallPlugin(params: ZCodeAgentUninstallPluginParams): Promise<ZCodePluginsUninstallResult>;
-  updatePlugin(params: ZCodeAgentUpdatePluginParams): Promise<ZCodePluginsInstallResult>;
+  installPlugin(params: ZCodeAgentInstallPluginParams): Promise<ZCodePluginsInstallResult>;
+  /** 区块 4：扩展插件目录升级（原子替换，保留启停态与 dataPath）。 */
+  upgradePlugin(params: ZCodeAgentUpgradePluginParams): Promise<ZCodePluginsInstallResult>;
   restoreBuiltinPlugin(
     params: ZCodeAgentRestoreBuiltinPluginParams,
   ): Promise<ZCodePluginsRestoreBuiltinResult>;
@@ -694,6 +717,7 @@ export interface IZCodeAgentService {
   testModelConnectivity(
     params: ZCodeAgentTestModelConnectivityParams,
   ): Promise<ZCodeProviderTestModelConnectivityResult>;
+  embedText(params: ZCodeAgentEmbedTextParams): Promise<ZCodeWorkspaceEmbedTextResult>;
   /**
    * @deprecated：send 主路径已收敛 v4 sendText 命令。仅剩两个消费点——
    * adapter 带附件输入回退（待附件命令面落地后移除）与 zcodeSessionService
@@ -703,7 +727,9 @@ export interface IZCodeAgentService {
   compactSession(params: ZCodeAgentCompactParams): Promise<ZCodeSessionCompactResult>;
   goalSession(params: ZCodeAgentGoalParams): Promise<ZCodeSessionGoalResult>;
   closeSession(
-    params: ZCodeAgentSessionTarget & { expectedPersistence?: "deferred" | "immediate" },
+    params: ZCodeAgentSessionTarget & {
+      expectedPersistence?: "deferred" | "immediate";
+    },
   ): Promise<boolean>;
   setModel(params: ZCodeAgentSetModelParams): Promise<ZCodeSessionStateSnapshot>;
   setThoughtLevel(params: ZCodeAgentSetThoughtLevelParams): Promise<ZCodeSessionStateSnapshot>;
@@ -859,6 +885,8 @@ export interface IZCodeAgentService {
   onAgentRuntimeLifecycle?: (
     listener: (event: ZCodeAgentRuntimeLifecycleEvent) => void,
   ) => IDisposable;
+  /** 当前 runtime 进程意外退出；界面据此提示原因并提供重新连接。 */
+  onAgentRuntimeExited?: (listener: (event: ZCodeAgentRuntimeExitedEvent) => void) => IDisposable;
   /** 当前 desktop-local CUA turn 是否仍在执行，用于 Helper recovery 避免中途回收 Agent。 */
   hasActiveCuaOperationTurn(): boolean;
   disposeWorkspace(params: ZCodeAgentWorkspaceTarget): Promise<void>;

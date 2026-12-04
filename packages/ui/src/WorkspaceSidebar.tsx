@@ -14,6 +14,7 @@ import {
 import {
   Archive,
   Blocks,
+  BookOpen,
   CalendarClock,
   Clock3,
   Cloud,
@@ -49,6 +50,11 @@ import {
 } from "@dnd-kit/sortable";
 import type { Locale, RemoteTarget, UserInfo, ZCodeTaskMeta } from "@zcode/shared";
 import { BUILTIN_MODEL_PROVIDER_IDS } from "@zcode/shared";
+import { ExtensionSidebarItems } from "@/extensionPanels/ExtensionSidebarItems.js";
+import {
+  ExtensionSidebarBottomActions,
+  ExtensionSidebarTopActions,
+} from "@/extensionPanels/ExtensionEntryActions.js";
 import {
   TID_CONVERSATION_NEW_TASK,
   TID_CONVERSATION_SECTION,
@@ -59,6 +65,7 @@ import {
   TID_WORKSPACE_LIST,
 } from "@zcode/shared";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs.js";
 import {
@@ -77,8 +84,15 @@ import { NewTaskButtonGroup } from "@/NewTaskButtonGroup.js";
 import { selectWorkspaceZCodeState, useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
-import { isWorkspaceReadOnly, isWorkspaceTab, type WorkspaceTabState } from "@/store/tabStore.js";
+import { useFeatureKnowledgeDistillStore } from "@/store/featureKnowledgeDistillStore.js";
+import {
+  isWorkspaceReadOnly,
+  isWorkspaceTab,
+  KNOWLEDGE_TAB_ID,
+  type WorkspaceTabState,
+} from "@/store/tabStore.js";
 import { useWorkspaceTaskLists } from "@/hooks/useWorkspaceTaskLists.js";
+import { useFeatureKnowledge } from "@/hooks/useFeatureKnowledge.js";
 import {
   persistSidebarTaskPreferences,
   readSidebarTaskPreferences,
@@ -91,7 +105,6 @@ import {
   reorderSidebarPurposeSections,
 } from "@/lib/sidebarPurposeSectionPreferences.js";
 import { useShortcutCommandLabel } from "@/shortcuts/useShortcutBindings.js";
-import { setPendingSettingsSectionIntent } from "@/lib/settingsNavigation.js";
 import { closeOrchestrationPlanPage } from "@/lib/orchestrationPlanSync.js";
 import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
 import {
@@ -263,9 +276,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   goForwardShortcutLabel: _goForwardShortcutLabel,
   onOpenCommandCenter,
   onOpenAutomations,
-  onOpenPluginStore,
+  onOpenExtensionsSettings,
   automationsActive = false,
-  pluginStoreActive = false,
+  knowledgeActive = false,
   onFileTreeOpenChange,
 }: {
   workspacePath: string;
@@ -315,9 +328,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   goForwardShortcutLabel?: string;
   onOpenCommandCenter: () => void;
   onOpenAutomations?: () => void;
-  onOpenPluginStore?: () => void;
+  onOpenExtensionsSettings?: () => void;
   automationsActive?: boolean;
-  pluginStoreActive?: boolean;
+  knowledgeActive?: boolean;
   onFileTreeOpenChange?: (open: boolean) => void;
 }) {
   const { intl, localePreference, setLocalePreference } = useZCodeIntl();
@@ -370,9 +383,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
   const setTheme = useZCodeStore((state) => state.setTheme);
   const commandCenterShortcutLabel = useShortcutCommandLabel("openCommandCenter");
   const tabs = useTabStore((state) => state.tabs);
+  const activeTabId = useTabStore((state) => state.activeTabId);
   const activateTab = useTabStore((state) => state.activateTab);
   const closeTab = useTabStore((state) => state.closeTab);
   const openSettingsTab = useTabStore((state) => state.openSettingsTab);
+  const openKnowledgeTab = useTabStore((state) => state.openKnowledgeTab);
+  const { pendingCount: knowledgePendingCount } = useFeatureKnowledge();
   const expandedWorkspacePaths = useTabStore((state) => state.expandedWorkspacePaths);
   const toggleWorkspaceExpanded = useTabStore((state) => state.toggleWorkspaceExpanded);
   const reorderWorkspaceTabs = useTabStore((state) => state.reorderWorkspaceTabs);
@@ -793,9 +809,9 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
     [setLocalePreference],
   );
 
-  const handleOpenPluginStoreMain = useCallback(() => {
-    onOpenPluginStore?.();
-  }, [onOpenPluginStore]);
+  const handleOpenExtensionsSettings = useCallback(() => {
+    onOpenExtensionsSettings?.();
+  }, [onOpenExtensionsSettings]);
   const handleOpenAutomationsMain = useCallback(() => {
     onOpenAutomations?.();
   }, [onOpenAutomations]);
@@ -1332,110 +1348,155 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
           aria-hidden={isFileTreeOpen}
         >
           <div className={cn("flex flex-col gap-1 px-2", isWindowsDesktop ? "py-2" : "py-3")}>
-            <WorkspaceNewTaskTooltip disabledReason={workspaceReadOnlyReason}>
-              <NewTaskButtonGroup
-                disabled={workspaceReadOnly}
-                onCreateTask={() => {
-                  if (workspaceReadOnly) {
-                    return;
-                  }
-                  if (taskViewMode === "grouped") {
-                    if (createGroupedTaskDraftAction) {
-                      createGroupedTaskDraftAction();
+            {/* 区块 3：sidebar-top-action 槽位——侧栏顶部的插件图标入口。 */}
+            <ExtensionSidebarTopActions
+              workspacePath={workspacePath}
+              workspaceIdentity={workspaceIdentity}
+            />
+            {/* 区块 3：导航按钮与插件条目同属被分隔线管理的导航区（往上拖线收拢，最远到「搜索」下方）。 */}
+            <ExtensionSidebarItems
+              workspacePath={workspacePath}
+              workspaceIdentity={workspaceIdentity}
+            >
+              <WorkspaceNewTaskTooltip disabledReason={workspaceReadOnlyReason}>
+                <NewTaskButtonGroup
+                  disabled={workspaceReadOnly}
+                  onCreateTask={() => {
+                    if (workspaceReadOnly) {
                       return;
                     }
-                    onCreateTask({ groupedDraftPlacement: { type: "top" } });
-                    return;
-                  }
-                  onCreateTask({ createSource: "project" });
-                }}
-              />
-            </WorkspaceNewTaskTooltip>
-            {/* 编排任务入口（spec: orchestration-tasks.md）：与新建任务同链路，
-                draftCreateSource=orchestration 会在首发 createSession 携带 orchestrator 身份。 */}
-            <WorkspaceNewTaskTooltip disabledReason={workspaceReadOnlyReason}>
+                    if (taskViewMode === "grouped") {
+                      if (createGroupedTaskDraftAction) {
+                        createGroupedTaskDraftAction();
+                        return;
+                      }
+                      onCreateTask({ groupedDraftPlacement: { type: "top" } });
+                      return;
+                    }
+                    onCreateTask({ createSource: "project" });
+                  }}
+                />
+              </WorkspaceNewTaskTooltip>
+              {/* 编排任务入口（spec: orchestration-tasks.md）：与新建任务同链路，
+                  draftCreateSource=orchestration 会在首发 createSession 携带 orchestrator 身份。 */}
+              <WorkspaceNewTaskTooltip disabledReason={workspaceReadOnlyReason}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="lg"
+                  disabled={workspaceReadOnly}
+                  onClick={() => {
+                    if (workspaceReadOnly) {
+                      return;
+                    }
+                    onCreateTask({ createSource: "orchestration" });
+                  }}
+                  className="w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground"
+                >
+                  <Network aria-hidden="true" className="size-4" />
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    {intl.formatMessage({
+                      id: "workspaceSidebar.newOrchestrationTask",
+                    })}
+                  </span>
+                </Button>
+              </WorkspaceNewTaskTooltip>
               <Button
-                type="button"
                 variant="ghost"
+                onClick={onOpenCommandCenter}
+                data-icon="inline-start"
                 size="lg"
-                disabled={workspaceReadOnly}
-                onClick={() => {
-                  if (workspaceReadOnly) {
-                    return;
-                  }
-                  onCreateTask({ createSource: "orchestration" });
-                }}
                 className="w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground"
               >
-                <Network aria-hidden="true" className="size-4" />
+                <Search className="size-4" />
                 <span className="min-w-0 flex-1 truncate text-left">
-                  {intl.formatMessage({ id: "workspaceSidebar.newOrchestrationTask" })}
+                  {intl.formatMessage({ id: "commandCenter.open" })}
+                </span>
+                <span className="ml-auto shrink-0 text-ui-xs font-normal text-foreground-subtlest">
+                  {commandCenterShortcutLabel}
                 </span>
               </Button>
-            </WorkspaceNewTaskTooltip>
-            <Button
-              variant="ghost"
-              onClick={onOpenCommandCenter}
-              data-icon="inline-start"
-              size="lg"
-              className="w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground"
-            >
-              <Search className="size-4" />
-              <span className="min-w-0 flex-1 truncate text-left">
-                {intl.formatMessage({ id: "commandCenter.open" })}
-              </span>
-              <span className="ml-auto shrink-0 text-ui-xs font-normal text-foreground-subtlest">
-                {commandCenterShortcutLabel}
-              </span>
-            </Button>
-            {/* 远程入口展示策略统一走 useRemoteConnectionEntryVisibility，避免与其他入口出现分叉。*/}
-            {/* {showRemoteConnectionEntry ? (
-              <SSHDialog
-                onConnect={onConnectRemote}
-                onSelectProject={onSelectRemoteProject}
-                onCancelSession={onCancelRemoteProject}
-                isWindowsDesktop={isWindowsDesktop}
-                triggerVariant="ghost"
-                triggerSize="lg"
-                triggerClassName="w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground"
-                trigger={
-                  <>
-                    <Cloud className="size-4" />
-                    <span>{intl.formatMessage({ id: "remote.trigger" })}</span>
-                  </>
-                }
-              />
-            ) : null} */}
-            <Button
-              variant="ghost"
-              onClick={handleOpenAutomationsMain}
-              data-icon="inline-start"
-              data-testid={TID_AUTOMATIONS_OPEN}
-              size="lg"
-              aria-pressed={automationsActive}
-              className={cn(
-                "w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground",
-                automationsActive && "bg-selected text-foreground",
-              )}
-            >
-              <CalendarClock className="size-4" />
-              {intl.formatMessage({ id: "workspace.openScheduledSettings" })}
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={handleOpenPluginStoreMain}
-              data-icon="inline-start"
-              data-testid="plugin-store-sidebar-open"
-              size="lg"
-              aria-pressed={pluginStoreActive}
-              className={cn(
-                "w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground",
-                pluginStoreActive && "bg-selected text-foreground",
-              )}
-            >
-              <Blocks className="size-4" />
-              {intl.formatMessage({ id: "workspace.openPluginsSettings" })}
-            </Button>
+              {/* 远程入口展示策略统一走 useRemoteConnectionEntryVisibility，避免与其他入口出现分叉。*/}
+              {/* {showRemoteConnectionEntry ? (
+                <SSHDialog
+                  onConnect={onConnectRemote}
+                  onSelectProject={onSelectRemoteProject}
+                  onCancelSession={onCancelRemoteProject}
+                  isWindowsDesktop={isWindowsDesktop}
+                  triggerVariant="ghost"
+                  triggerSize="lg"
+                  triggerClassName="w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground"
+                  trigger={
+                    <>
+                      <Cloud className="size-4" />
+                      <span>{intl.formatMessage({ id: "remote.trigger" })}</span>
+                    </>
+                  }
+                />
+              ) : null} */}
+              <Button
+                variant="ghost"
+                onClick={handleOpenAutomationsMain}
+                data-icon="inline-start"
+                data-testid={TID_AUTOMATIONS_OPEN}
+                size="lg"
+                aria-pressed={automationsActive}
+                className={cn(
+                  "w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground",
+                  automationsActive && "bg-selected text-foreground",
+                )}
+              >
+                <CalendarClock className="size-4" />
+                {intl.formatMessage({ id: "workspace.openScheduledSettings" })}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={handleOpenExtensionsSettings}
+                data-icon="inline-start"
+                data-testid="plugin-store-sidebar-open"
+                size="lg"
+                className="w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <Blocks className="size-4" />
+                {intl.formatMessage({ id: "workspace.openPluginsSettings" })}
+              </Button>
+              {/* 知识库入口（用户指定 2026-11-25：插件市场下方，与自动化/插件市场同排的主区视图导航）；
+                  打开后知识库在右侧主区开页，侧栏任务列表保留不覆盖。 */}
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  if (knowledgeActive) {
+                    closeTab(KNOWLEDGE_TAB_ID);
+                    return;
+                  }
+                  // 记住开 KB 前的工作会话，供 KB 页文档分析等动作回落发送。
+                  useFeatureKnowledgeDistillStore
+                    .getState()
+                    .rememberWorkspaceTab(activeTabId ?? null);
+                  openKnowledgeTab();
+                }}
+                data-icon="inline-start"
+                data-testid="knowledge-sidebar-open"
+                size="lg"
+                aria-pressed={knowledgeActive}
+                aria-label={intl.formatMessage({ id: "knowledge.title" })}
+                className={cn(
+                  "w-full justify-start gap-2 text-foreground hover:bg-surface-hover hover:text-foreground",
+                  knowledgeActive && "bg-selected text-foreground",
+                )}
+              >
+                <BookOpen className="size-4" />
+                {intl.formatMessage({ id: "knowledge.tabShort" })}
+                {knowledgePendingCount > 0 ? (
+                  <Badge
+                    variant="destructive"
+                    className="pointer-events-none ml-auto h-4 min-w-4 px-1 text-ui-xs"
+                  >
+                    {knowledgePendingCount}
+                  </Badge>
+                ) : null}
+              </Button>
+            </ExtensionSidebarItems>
           </div>
 
           <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1760,6 +1821,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebarComponent({
             </div>
           </div>
 
+          {/* 区块 3：sidebar-bottom-action 槽位——账号行上方的插件图标入口。 */}
+          <ExtensionSidebarBottomActions
+            workspacePath={workspacePath}
+            workspaceIdentity={workspaceIdentity}
+          />
           <WorkspaceSidebarFooter
             className="pr-3"
             theme={theme}

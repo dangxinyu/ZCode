@@ -114,59 +114,14 @@ const mcpSchema = z.object({
 
 const pluginOptionValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 
-const pluginMarketplaceSourceSchema = z.discriminatedUnion("source", [
-  z
-    .object({
-      source: z.literal("url"),
-      url: z.string().min(1),
-      headers: stringRecordSchema.optional(),
-    })
-    .strict(),
-  z
-    .object({
-      source: z.literal("github"),
-      repo: z.string().min(1),
-      ref: z.string().min(1).optional(),
-      path: z.string().min(1).optional(),
-      sparsePaths: z.array(z.string().min(1)).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      source: z.literal("git"),
-      url: z.string().min(1),
-      ref: z.string().min(1).optional(),
-      path: z.string().min(1).optional(),
-      sparsePaths: z.array(z.string().min(1)).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      source: z.literal("npm"),
-      package: z.string().min(1),
-    })
-    .strict(),
-  z
-    .object({
-      source: z.literal("file"),
-      path: z.string().min(1),
-    })
-    .strict(),
-  z
-    .object({
-      source: z.literal("directory"),
-      path: z.string().min(1),
-    })
-    .strict(),
-]);
+// 市场订阅已下线（spec plugin-manifest-extensions.md P17）：`plugins.extraKnownMarketplaces`
+// 不再出现在 schema 里。pluginsSchema 不是 strict 对象，zod 默认 strip 未知键——
+// 用户配置里的残留条目因此被当作未知字段：不报错、不生效。
 
 const pluginsSchema = z.object({
   enabled: z.boolean().optional(),
   dirs: z.array(z.string().min(1)).optional(),
   enabledPlugins: z.record(z.string(), z.boolean()).optional(),
-  extraKnownMarketplaces: z
-    .record(z.string().min(1), z.object({ source: pluginMarketplaceSourceSchema }).strict())
-    .optional(),
   options: z.record(z.string(), z.record(z.string(), pluginOptionValueSchema)).optional(),
   suppressedBuiltins: z.array(z.string().min(1)).optional(),
 });

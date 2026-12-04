@@ -9,6 +9,7 @@ export type SettingsSectionId =
   | "modelProvider"
   | "memory"
   | "plugin"
+  | "extensions"
   | "mcp"
   | "skill"
   | "plugins"
@@ -23,12 +24,10 @@ export type SettingsSectionId =
 
 type SettingsUsageTabTarget = "app" | "codingPlan";
 type SettingsPluginTabTarget = "plugins" | "mcps" | "skills" | "commands";
-type SettingsPluginNavigationOrigin = "plugin-store";
 
 const SETTINGS_SECTION_INTENT_KEY = "zcode-settings-section-intent",
   SETTINGS_USAGE_TAB_INTENT_KEY = "zcode-settings-usage-tab-intent",
   SETTINGS_PLUGIN_TAB_INTENT_KEY = "zcode-settings-plugin-tab-intent",
-  SETTINGS_PLUGIN_ORIGIN_INTENT_KEY = "zcode-settings-plugin-origin-intent",
   SETTINGS_PLUGIN_SCOPE_KEY_INTENT_KEY = "zcode-settings-plugin-scope-key-intent";
 const SETTINGS_MODEL_PROVIDER_ID_INTENT_KEY = "zcode-settings-model-provider-id-intent";
 const SETTINGS_SECTION_INTENT_EVENT = "zcode:settings-section-intent",
@@ -48,7 +47,6 @@ const HIDDEN_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
 interface SettingsSectionIntentEventDetail {
   section: SettingsSectionId;
   pluginTab?: SettingsPluginTabTarget;
-  pluginOrigin?: SettingsPluginNavigationOrigin;
   pluginScopeKey?: string;
   usageTab?: SettingsUsageTabTarget;
   modelProviderId?: string;
@@ -67,6 +65,7 @@ function isSettingsSectionId(value: string): value is SettingsSectionId {
     value === "modelProvider" ||
     value === "memory" ||
     value === "plugin" ||
+    value === "extensions" ||
     value === "mcp" ||
     value === "skill" ||
     value === "plugins" ||
@@ -192,10 +191,7 @@ export function setPendingSettingsUsageCodingPlanIntent(): void {
 
 export function setPendingSettingsPluginIntent(
   tab: SettingsPluginTabTarget,
-  options: {
-    origin?: SettingsPluginNavigationOrigin;
-    scopeKey?: string;
-  } = {},
+  options: { scopeKey?: string } = {},
 ): void {
   const section =
     tab === "mcps"
@@ -207,7 +203,6 @@ export function setPendingSettingsPluginIntent(
           : "plugin";
   setPendingSettingsSectionIntent(section, {
     pluginTab: tab === "plugins" ? tab : undefined,
-    pluginOrigin: options.origin,
     pluginScopeKey: options.scopeKey,
   });
 }
@@ -216,7 +211,6 @@ export function setPendingSettingsSectionIntent(
   section: SettingsSectionId,
   options: {
     pluginTab?: SettingsPluginTabTarget;
-    pluginOrigin?: SettingsPluginNavigationOrigin;
     pluginScopeKey?: string;
     modelProviderId?: string;
     usageTab?: SettingsUsageTabTarget;
@@ -232,11 +226,6 @@ export function setPendingSettingsSectionIntent(
       window.sessionStorage.setItem(SETTINGS_PLUGIN_TAB_INTENT_KEY, options.pluginTab);
     } else {
       window.sessionStorage.removeItem(SETTINGS_PLUGIN_TAB_INTENT_KEY);
-    }
-    if (options.pluginOrigin) {
-      window.sessionStorage.setItem(SETTINGS_PLUGIN_ORIGIN_INTENT_KEY, options.pluginOrigin);
-    } else {
-      window.sessionStorage.removeItem(SETTINGS_PLUGIN_ORIGIN_INTENT_KEY);
     }
     const normalizedPluginScopeKey = options.pluginScopeKey?.trim();
     if (normalizedPluginScopeKey) {
@@ -263,7 +252,6 @@ export function setPendingSettingsSectionIntent(
       detail: {
         section,
         pluginTab: options.pluginTab,
-        pluginOrigin: options.pluginOrigin,
         pluginScopeKey: options.pluginScopeKey?.trim() || undefined,
         usageTab: options.usageTab,
         modelProviderId: options.modelProviderId,
@@ -282,7 +270,6 @@ function clearPendingSettingsSectionIntent(): void {
     window.sessionStorage.removeItem(SETTINGS_USAGE_TAB_INTENT_KEY);
     window.sessionStorage.removeItem(SETTINGS_MODEL_PROVIDER_ID_INTENT_KEY);
     window.sessionStorage.removeItem(SETTINGS_PLUGIN_TAB_INTENT_KEY);
-    window.sessionStorage.removeItem(SETTINGS_PLUGIN_ORIGIN_INTENT_KEY);
     window.sessionStorage.removeItem(SETTINGS_PLUGIN_SCOPE_KEY_INTENT_KEY);
   } catch {
     // 忽略浏览器存储异常，不影响主流程。
@@ -336,16 +323,6 @@ export function consumePendingSettingsPluginTab(): SettingsPluginTabTarget | und
   }
 }
 
-export function consumePendingSettingsPluginOrigin(): SettingsPluginNavigationOrigin | undefined {
-  if (typeof window === "undefined") return undefined;
-  try {
-    const raw = window.sessionStorage.getItem(SETTINGS_PLUGIN_ORIGIN_INTENT_KEY);
-    return raw === "plugin-store" ? raw : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function consumePendingSettingsPluginScopeKey(): string | undefined {
   if (typeof window === "undefined") return undefined;
   try {
@@ -365,14 +342,6 @@ export function clearPendingSettingsPluginScopeKey(): void {
   }
 }
 
-export function clearPendingSettingsPluginOrigin(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.sessionStorage.removeItem(SETTINGS_PLUGIN_ORIGIN_INTENT_KEY);
-  } catch {
-    // 忽略浏览器存储异常，不影响设置页打开。
-  }
-}
 
 export function consumePendingSettingsUsageTab(): SettingsUsageTabTarget | undefined {
   if (typeof window === "undefined") {

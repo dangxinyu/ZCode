@@ -74,6 +74,8 @@ import {
   type WorkspaceSidePaneTab,
 } from "@/lib/workspaceSidePane.js";
 import { isSidePaneTabVisibleForParent } from "@/lib/workspaceSidePane.js";
+import { openExtensionPanelSidePane } from "@/lib/workspaceSidePane.js";
+import { subscribeOpenExtensionPanelSidePane } from "@/extensionPanels/extensionPanelRequests.js";
 import { logger } from "@/logger.js";
 import { getPathLeaf, joinFilePath, toFileUrl } from "@/lib/path.js";
 import { shouldOpenWorkflowArtifactInBrowser } from "@/lib/workflowArtifactOpen.js";
@@ -209,6 +211,8 @@ export function useAppPanels(options: {
     RecentClosedSidePaneTab[]
   >([]);
   const lastActiveSubagentTabByRootRef = useRef<Map<string, string>>(new Map());
+  // 用户显式关闭过「会话信息」的 owner：本次运行内不再自动重建（可从最近关闭重开）。
+  const dismissedSessionInfoOwnersRef = useRef<Set<string>>(new Set());
   const sidePaneOwnerIdRef = useRef(sidePaneOwnerId);
   sidePaneOwnerIdRef.current = sidePaneOwnerId;
   const activeWorkspaceKeyRef = useRef(activeWorkspaceKey);
@@ -345,6 +349,9 @@ export function useAppPanels(options: {
       return resolved.sidePaneState;
     });
   }, [activeTaskId, activeWorkspaceKey, commitSidePaneState, sidePaneOwnerId]);
+
+  // 会话信息块已按用户要求移除（2026-11-27：右栏默认展开很烦）；右栏显隐完全交还原有
+  // 「切换面板」手动控制，不再自动 reveal / 登记 session-info tab。
 
   const handleOpenCodeViewer = useCallback(
     (source: CodeViewerSource) => {
@@ -739,6 +746,21 @@ export function useAppPanels(options: {
     });
   }, [isOfficeMode, commitOpenedSidePaneState, revealSidePaneForCurrentOwner, workspaceAbsPath]);
 
+  // 区块 3：扩展面板 side-pane 打开请求。入口（设置详情卡等）经 extensionPanelRequests
+  // 进程内事件抵达这里（订阅方唯一，避免 props 钻孔）。
+  useEffect(() => {
+    return subscribeOpenExtensionPanelSidePane((request) => {
+      revealSidePaneForCurrentOwner();
+      commitOpenedSidePaneState((current) => {
+        const next = openExtensionPanelSidePane(current, request);
+        logger.info(
+          `[App] 打开扩展面板 mode=extension-panel plugin=${request.pluginName} panel=${request.panelId}`,
+        );
+        return next;
+      });
+    });
+  }, [commitOpenedSidePaneState, revealSidePaneForCurrentOwner]);
+
   const handleOpenTreemapping = useCallback(
     (source?: TreemappingSidePaneTab["source"]) => {
       // Treemapping 功能当前需要从侧边栏隐藏。保留回调形状给消息链路兼容，
@@ -947,7 +969,11 @@ export function useAppPanels(options: {
       commitOpenedSidePaneState((current) =>
         replaceRunId === undefined
           ? openWorkflowRunSidePane(current, { ...request, workspaceKey })
-          : replaceWorkflowRunSidePane(current, { ...request, workspaceKey, replaceRunId }),
+          : replaceWorkflowRunSidePane(current, {
+              ...request,
+              workspaceKey,
+              replaceRunId,
+            }),
       );
       logger.debug("[App] 打开工作流运行详情右侧 tab", {
         parentSessionId: request.parentSessionId,
@@ -1036,7 +1062,11 @@ export function useAppPanels(options: {
         workspaceKey: params.workspaceKey,
       });
       const targetTabId = existing?.id ?? `browser:${createUuid()}`;
-      setBrowserNavigationRequest({ id: createUuid(), targetTabId, url: params.url });
+      setBrowserNavigationRequest({
+        id: createUuid(),
+        targetTabId,
+        url: params.url,
+      });
       // 与产物 tab 一样只置当前折叠态，不落盘偏好：归属写的是 params.ownerTaskId，
       // 而 revealSidePaneForCurrentOwner 会把 false 记在**当前** owner 名下——中枢那条
       // 路径上两者还不是同一个人。
@@ -1395,6 +1425,8 @@ export function useAppPanels(options: {
   const handleCloseSidePaneTab = useCallback(
     (tabId: string) => {
       const closingTab = sidePaneState?.tabs.find((tab) => tab.id === tabId);
+      // 会话信息是会话界面固有右栏，不可关闭（用户反馈 2026-11-27）；忽略任何关闭请求。
+      if (closingTab?.type === "session-info") return;
       if (closingTab?.type === "selection-side-chat") {
         closeSelectionSideChatRuntime(closingTab);
       }
@@ -1442,6 +1474,9 @@ export function useAppPanels(options: {
         if (!authorized) return;
         for (const tab of closingTabs) {
           if (tab.type === "selection-side-chat") closeSelectionSideChatRuntime(tab);
+          if (tab.type === "session-info") {
+            dismissedSessionInfoOwnersRef.current.add(`${tab.workspaceKey}::${tab.rootSessionId}`);
+          }
         }
         // 保活：批量关闭其他 tab 时，回收其中 terminal tab 的常驻 PTY/xterm。
         for (const tab of closingTabs) {
@@ -1477,6 +1512,9 @@ export function useAppPanels(options: {
       if (!authorized) return;
       for (const tab of visibleTabs) {
         if (tab.type === "selection-side-chat") closeSelectionSideChatRuntime(tab);
+        if (tab.type === "session-info") {
+          dismissedSessionInfoOwnersRef.current.add(`${tab.workspaceKey}::${tab.rootSessionId}`);
+        }
       }
       // 保活：关闭全部 tab 时，回收其中 terminal tab 的常驻 PTY/xterm。
       for (const tab of visibleTabs) {

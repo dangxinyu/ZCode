@@ -294,7 +294,6 @@ function resolvePluginConfigSources(input: {
   userPath: string;
 }): PluginConfigSources {
   const enabled: Record<string, PluginConfigScope> = {};
-  const marketplaces: Record<string, PluginConfigScope> = {};
   const options: Record<string, Record<string, PluginConfigScope>> = {};
 
   for (const pluginId of Object.keys(input.userConfig.plugins?.enabledPlugins ?? {})) {
@@ -304,9 +303,6 @@ function resolvePluginConfigSources(input: {
     enabled[pluginId] = "workspace";
   }
 
-  for (const marketplaceId of Object.keys(input.userConfig.plugins?.extraKnownMarketplaces ?? {})) {
-    marketplaces[marketplaceId] = "user";
-  }
   for (const [pluginId, pluginOptions] of Object.entries(input.userConfig.plugins?.options ?? {})) {
     options[pluginId] = {};
     for (const key of Object.keys(pluginOptions)) options[pluginId][key] = "user";
@@ -324,7 +320,8 @@ function resolvePluginConfigSources(input: {
       workspace: input.projectConfig.plugins?.dirs ?? [],
     },
     enabled,
-    marketplaces,
+    // 市场订阅已下线：来源表恒为空。
+    marketplaces: {},
     options,
     paths: {
       user: input.userPath,

@@ -7,8 +7,6 @@ interface PluginsServiceOptions {
 
 function createRetiredOverview(): PluginsOverviewResult {
   return {
-    marketplaces: [],
-    availablePlugins: [],
     installedPlugins: [],
     capability: { supported: false },
   };
@@ -25,40 +23,6 @@ export function createPluginsService(_options?: PluginsServiceOptions): IPlugins
       workspaceIdentity?: string;
     }): Promise<PluginsOverviewResult> {
       return createRetiredOverview();
-    },
-
-    async addMarketplace(_params: {
-      workspacePath: string;
-      workspaceIdentity?: string;
-      source: string;
-    }): Promise<void> {
-      throwRetiredPluginManagement();
-    },
-
-    async removeMarketplace(_params: {
-      workspacePath: string;
-      workspaceIdentity?: string;
-      marketplace: string;
-    }): Promise<void> {
-      throwRetiredPluginManagement();
-    },
-
-    async updateMarketplace(_params: {
-      workspacePath: string;
-      workspaceIdentity?: string;
-      marketplace?: string;
-    }): Promise<void> {
-      throwRetiredPluginManagement();
-    },
-
-    async installPlugin(_params: {
-      workspacePath: string;
-      workspaceIdentity?: string;
-      pluginName: string;
-      marketplace: string;
-      scope?: PluginScope;
-    }): Promise<void> {
-      throwRetiredPluginManagement();
     },
 
     async uninstallPlugin(_params: {

@@ -399,7 +399,7 @@ async function resolvePluginCommandRootDescriptors(): Promise<PluginCommandRootD
     }
 
     // 命令管理页过去只展示本地命令，且插件扫描只覆盖内置官方 cache。
-    // marketplace installed_plugins.json 里的官方/自建市场插件也要纳入只读命令来源。
+    // installed_plugins.json（官方市场存量）与扩展目录都纳入只读命令来源。
     for (const rootPath of resolvePluginCommandRoots({
       manifest,
       rootPath: candidate.rootPath,

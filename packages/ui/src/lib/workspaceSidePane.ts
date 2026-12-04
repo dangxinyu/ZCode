@@ -1,5 +1,9 @@
 /* eslint-disable max-lines -- Side pane tab 状态集中维护 Browser/Git/CodeViewer/Treemapping/Whiteboard 的打开、复用、关闭和排序规则；拆分需要同步迁移现有内存恢复逻辑。 */
-import { createUuid, type BrowserTabResidencyState } from "@zcode/shared";
+import {
+  createUuid,
+  type BrowserTabResidencyState,
+  type ExtensionUiPermission,
+} from "@zcode/shared";
 import { inferMediaPreview, isPptxPreviewPath, type CodeViewerSource } from "@/lib/codeViewer.js";
 import { normalizeCodeViewerSource } from "@/lib/codeViewerSource.js";
 
@@ -31,6 +35,22 @@ export interface GitSidePaneTab {
   ownerTaskId?: string | null;
   workspaceKey?: string | null;
   openedAt?: number;
+}
+
+/** 区块 3：扩展面板 side-pane tab（spec U3-6）。同插件同面板复用同一 tab id。 */
+export interface ExtensionPanelSidePaneTab {
+  id: string;
+  type: "extension-panel";
+  ownerTaskId?: string | null;
+  workspaceKey?: string | null;
+  openedAt?: number;
+  pluginId: string;
+  pluginName: string;
+  panelId: string;
+  title: string;
+  entry: string;
+  permissions: readonly ExtensionUiPermission[];
+  rootPath: string;
 }
 
 export interface CodeViewerSidePaneTab {
@@ -156,6 +176,20 @@ export interface SubagentSessionSidePaneTab {
 export interface SubagentDirectorySidePaneTab {
   id: string;
   type: "subagent-directory";
+  ownerTaskId?: string | null;
+  openedAt?: number;
+  workspaceKey: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  remoteSessionId?: string;
+  rootSessionId: string;
+  parentSessionId: string;
+}
+
+/** 会话信息右栏（知识库调用 + 子智能体概览）；按 rootSessionId 作用域，与子智能体目录同构。 */
+export interface SessionInfoSidePaneTab {
+  id: string;
+  type: "session-info";
   ownerTaskId?: string | null;
   openedAt?: number;
   workspaceKey: string;
@@ -501,6 +535,16 @@ export interface OpenScopedSubagentDirectorySideTabRequest extends OpenSubagentD
   remoteSessionId?: string;
 }
 
+export interface OpenScopedSessionInfoSideTabRequest {
+  workspacePath: string;
+  workspaceIdentity?: string;
+  remoteSessionId?: string;
+  rootSessionId?: string;
+  parentSessionId: string;
+  /** false = 只登记不抢焦点（默认打开会话信息栏时已有其他激活 tab 的场景）。 */
+  activate?: boolean;
+}
+
 export interface SyncSubagentSessionTabsRequest {
   rootSessionId: string;
   parentSessionId: string;
@@ -526,8 +570,10 @@ export type WorkspaceSidePaneTab =
   | BrowserUseSidePaneTab
   | SubagentSessionSidePaneTab
   | SubagentDirectorySidePaneTab
+  | SessionInfoSidePaneTab
   | SelectionSideChatPaneTab
   | PlanDetailSidePaneTab
+  | ExtensionPanelSidePaneTab
   | WorkflowRunSidePaneTab
   | WorkflowRunDirectorySidePaneTab
   | WorkflowActorSessionSidePaneTab
@@ -650,6 +696,35 @@ function createGitSidePaneTab(): GitSidePaneTab {
   return { id: "git", type: "git", openedAt: Date.now() };
 }
 
+/** 区块 3：打开（或激活已有）扩展面板 tab；同插件同面板复用同一 tab。 */
+export function openExtensionPanelSidePane(
+  current: WorkspaceSidePaneState | null,
+  panel: {
+    pluginId: string;
+    pluginName: string;
+    panelId: string;
+    title: string;
+    entry: string;
+    permissions: readonly ExtensionUiPermission[];
+    rootPath: string;
+  },
+): WorkspaceSidePaneState {
+  const tab: ExtensionPanelSidePaneTab = {
+    id: `extension-panel:${panel.pluginId}:${panel.panelId}`,
+    type: "extension-panel",
+    openedAt: Date.now(),
+    pluginId: panel.pluginId,
+    pluginName: panel.pluginName,
+    panelId: panel.panelId,
+    title: panel.title,
+    entry: panel.entry,
+    permissions: panel.permissions,
+    rootPath: panel.rootPath,
+  };
+  const existingTabs = current?.tabs.filter((candidate) => candidate.id !== tab.id) ?? [];
+  return { tabs: [...existingTabs, tab], activeTabId: tab.id };
+}
+
 function createModelTrajectorySidePaneTab(options: {
   taskId: string;
   title?: string | null;
@@ -751,6 +826,33 @@ function createSubagentDirectorySidePaneTab(options: {
   };
 }
 
+function createSessionInfoSidePaneTab(options: {
+  workspaceKey: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  remoteSessionId?: string;
+  rootSessionId?: string;
+  parentSessionId: string;
+}): SessionInfoSidePaneTab {
+  const rootSessionId = options.rootSessionId ?? options.parentSessionId;
+  return {
+    id: [
+      "session-info",
+      encodeSidePaneTabIdPart(options.workspaceKey),
+      encodeSidePaneTabIdPart(rootSessionId),
+      encodeSidePaneTabIdPart(options.parentSessionId),
+    ].join(":"),
+    type: "session-info",
+    openedAt: Date.now(),
+    workspaceKey: options.workspaceKey,
+    workspacePath: options.workspacePath,
+    ...(options.workspaceIdentity ? { workspaceIdentity: options.workspaceIdentity } : {}),
+    ...(options.remoteSessionId ? { remoteSessionId: options.remoteSessionId } : {}),
+    rootSessionId,
+    parentSessionId: options.parentSessionId,
+  };
+}
+
 function createSelectionSideChatPaneTab(
   options: OpenSelectionSideChatRequest & {
     workspaceKey: string;
@@ -825,7 +927,9 @@ function createWorkflowRunSidePaneTab(
 }
 
 function createWorkflowRunDirectorySidePaneTab(
-  options: OpenScopedWorkflowRunDirectorySideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowRunDirectorySideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkflowRunDirectorySidePaneTab {
   return {
     // 结构化 id：一条对话只有一份 run 目录，所以页脚行重复点击幂等地聚焦同一个 tab。
@@ -845,7 +949,9 @@ function createWorkflowRunDirectorySidePaneTab(
 }
 
 function createWorkflowActorSessionSidePaneTab(
-  options: OpenScopedWorkflowActorSessionSideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowActorSessionSideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkflowActorSessionSidePaneTab {
   return {
     // 结构化 id：同一个槽位在同一个 workspace + 对话下永远是同一个 tab，重复点击幂等。
@@ -1114,6 +1220,7 @@ function getVisibleSidePaneTabsByScope(
     if (
       tab.type === "subagent-session" ||
       tab.type === "subagent-directory" ||
+      tab.type === "session-info" ||
       tab.type === "bash-output"
     ) {
       return tab.rootSessionId === scope.ownerTaskId;
@@ -1651,6 +1758,33 @@ export function openSubagentDirectorySidePane(
   return activateSidePaneTab(current, existing ? { ...existing, ...nextTab } : nextTab);
 }
 
+export function openSessionInfoSidePane(
+  current: WorkspaceSidePaneState | null,
+  options: {
+    workspaceKey: string;
+    workspacePath: string;
+    workspaceIdentity?: string;
+    remoteSessionId?: string;
+    rootSessionId?: string;
+    parentSessionId: string;
+    activate?: boolean;
+  },
+): WorkspaceSidePaneState {
+  const nextTab = createSessionInfoSidePaneTab(options);
+  const existing = current?.tabs.find(
+    (tab): tab is SessionInfoSidePaneTab => tab.type === "session-info" && tab.id === nextTab.id,
+  );
+  const merged = existing ? { ...existing, ...nextTab } : nextTab;
+  // 默认打开场景不抢焦点：已有其他激活 tab 时只登记；没有任何激活 tab 时仍激活，避免空栏。
+  if (options.activate === false && current && current.activeTabId) {
+    const tabs = existing
+      ? current.tabs.map((tab) => (tab.id === merged.id ? merged : tab))
+      : [...current.tabs, merged];
+    return { ...current, tabs };
+  }
+  return activateSidePaneTab(current, merged);
+}
+
 export function syncSubagentSessionSidePaneTabs(
   current: WorkspaceSidePaneState | null,
   options: SyncSubagentSessionTabsRequest,
@@ -1774,7 +1908,10 @@ export function openWorkflowRunSidePane(
  */
 export function replaceWorkflowRunSidePane(
   current: WorkspaceSidePaneState | null,
-  options: OpenScopedWorkflowRunSideTabRequest & { workspaceKey: string; replaceRunId: string },
+  options: OpenScopedWorkflowRunSideTabRequest & {
+    workspaceKey: string;
+    replaceRunId: string;
+  },
 ): WorkspaceSidePaneState | null {
   if (current === null) return current;
   const nextTab = createWorkflowRunSidePaneTab(options);
@@ -1814,7 +1951,9 @@ export function replaceWorkflowRunSidePane(
  */
 export function openWorkflowRunDirectorySidePane(
   current: WorkspaceSidePaneState | null,
-  options: OpenScopedWorkflowRunDirectorySideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowRunDirectorySideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkspaceSidePaneState {
   const nextTab = createWorkflowRunDirectorySidePaneTab(options);
   const existing = current?.tabs.find(
@@ -1835,7 +1974,9 @@ export function openWorkflowRunDirectorySidePane(
  */
 export function openWorkflowActorSessionSidePane(
   current: WorkspaceSidePaneState | null,
-  options: OpenScopedWorkflowActorSessionSideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowActorSessionSideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkspaceSidePaneState {
   const nextTab = createWorkflowActorSessionSidePaneTab(options);
   const existing = current?.tabs.find(
@@ -1914,6 +2055,7 @@ export function isSidePaneTabVisibleForParent(
   if (
     tab.type === "subagent-session" ||
     tab.type === "subagent-directory" ||
+    tab.type === "session-info" ||
     tab.type === "bash-output"
   ) {
     return tab.rootSessionId === parentSessionId;

@@ -25,7 +25,7 @@ import {
   PluginLoadingState,
   PluginSearchEmptyState,
 } from "@/settings/PluginInstallEmptyState.js";
-import { resolvePluginDisplayName } from "@/settings/pluginStoreListing.js";
+import { resolvePluginDisplayName } from "@zcode/shared";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 import {
   selectCommandsForScope,
@@ -135,7 +135,6 @@ export function CommandsSection({
   const pluginStoreWorkspaceIdentity = usePluginManagementStore((state) => state.workspaceIdentity);
   const pluginConfigScope = usePluginManagementStore((state) => state.configScope);
   const installedPlugins = usePluginManagementStore((state) => state.installedPlugins);
-  const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
   const initializePlugins = usePluginManagementStore((state) => state.initialize);
 
   useEffect(() => {
@@ -325,9 +324,15 @@ export function CommandsSection({
   useEffect(() => {
     onVisibleCountChange?.(filteredCommandCount);
   }, [filteredCommandCount, onVisibleCountChange]);
+  // listing 元数据只来自官方 bundled 目录 join 的已安装列表。
   const pluginListingById = useMemo(
-    () => new Map(availablePlugins.map((plugin) => [plugin.id, plugin.listing])),
-    [availablePlugins],
+    () =>
+      new Map(
+        installedPlugins.flatMap((plugin) =>
+          plugin.listing ? [[plugin.id, plugin.listing] as const] : [],
+        ),
+      ),
+    [installedPlugins],
   );
   const pluginCommandGroups = useMemo(() => {
     const groups = new Map<string, typeof groupedCommands.plugin>();
@@ -355,9 +360,15 @@ export function CommandsSection({
             isPluginCommand(command)
               ? {
                   name: command.pluginName,
-                  listing: pluginListingById.get(
+                  ...(pluginListingById.get(
                     `${command.pluginName.trim()}@${command.pluginMarketplace.trim()}`,
-                  ),
+                  )
+                    ? {
+                        listing: pluginListingById.get(
+                          `${command.pluginName.trim()}@${command.pluginMarketplace.trim()}`,
+                        ),
+                      }
+                    : {}),
                 }
               : undefined
           }
@@ -483,7 +494,9 @@ export function CommandsSection({
                 title={resolvePluginDisplayName(
                   {
                     name: items[0]?.pluginName ?? pluginId,
-                    listing: pluginListingById.get(pluginId),
+                    ...(pluginListingById.get(pluginId)
+                      ? { listing: pluginListingById.get(pluginId) }
+                      : {}),
                   },
                   locale,
                 )}

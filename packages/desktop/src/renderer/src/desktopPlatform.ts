@@ -11,6 +11,9 @@ export function createDesktopPlatform(options: {
     createLocalMediaPreviewUrl: buildLocalMediaPreviewUrl,
     isLocalDevelopmentRuntime: options.isLocalDevelopmentRuntime,
     selectDirectory: () => window.zcode.selectDirectory(),
+    // 区块 3：登记扩展面板内容源授权（zcode-ext-panel:// registry，TTL 30min）。
+    authorizeExtensionPanelSource: (pluginName, rootPath) =>
+      window.zcode.authorizeExtensionPanelSource?.(pluginName, rootPath) ?? Promise.resolve(false),
     selectFile: () => window.zcode.selectFile(),
     selectFiles: () => window.zcode.selectFiles?.() ?? Promise.resolve([]),
     createTempTextAttachment: (payload) => window.zcode.createTempTextAttachment(payload),
@@ -125,7 +128,12 @@ export function createDesktopPlatform(options: {
       Promise.resolve({ runningAgentSessionCount: 0 }),
     getZCodeStdioTapDevState: () =>
       window.zcode.getZCodeStdioTapDevState?.() ??
-      Promise.resolve({ enabled: false, visible: false, logDir: "", statePath: "" }),
+      Promise.resolve({
+        enabled: false,
+        visible: false,
+        logDir: "",
+        statePath: "",
+      }),
     onSettingsChanged: (callback) => window.zcode.onSettingsChanged?.(callback) ?? (() => {}),
     onApplicationLocaleChanged: (callback) =>
       window.zcode.onApplicationLocaleChanged?.(callback) ?? (() => {}),

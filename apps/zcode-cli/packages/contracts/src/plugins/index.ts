@@ -3,6 +3,13 @@ import type { HookEventName, HookMatcherConfig } from "../hooks/index.js";
 import type { McpServerConfig } from "../interfaces/mcp.port.js";
 import type { SkillRoot } from "../skills/index.js";
 import type { ExecutionContext, TraceContext } from "../tracing/tracer.js";
+// 区块 3：挂载点 id 真源在 shared（UI 只能依赖 shared；contracts → shared 为既有依赖方向）。
+import type {
+  ExtensionPanelAppearance,
+  ExtensionPanelLayout,
+  ExtensionPanelMountPointId,
+  ExtensionPanelScope,
+} from "@zcode/shared";
 
 export const ZCODE_OFFICIAL_PLUGIN_MARKETPLACE = "zcode-plugins-official";
 export const ZCODE_INLINE_PLUGIN_MARKETPLACE = "inline";
@@ -23,7 +30,16 @@ export function isOfficialMarketplaceId(id: string): boolean {
   return id === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE;
 }
 
-export type PluginSource = "official" | "inline" | "cache";
+/**
+ * 扩展插件通道（`<pluginStorageRoot>/extensions/<name>/` 目录发现）。
+ * 作用域规则沿用现状：official → system，其余（含 extension）→ user。
+ */
+export type PluginSource = "official" | "inline" | "cache" | "extension";
+
+/** 扩展声明的 marketplace 段：扩展插件 id 固定为 `<name>@extension`。 */
+export const ZCODE_EXTENSION_PLUGIN_MARKETPLACE = "extension";
+/** 扩展插件在 plugin storage root 下的目录名（每个子目录一个插件）。 */
+export const ZCODE_EXTENSION_PLUGINS_DIR = "extensions";
 export type PluginDiagnosticSeverity = "warning" | "error";
 
 export type PluginDiagnosticCode =
@@ -52,7 +68,19 @@ export type PluginDiagnosticCode =
   | "plugin_variable_missing"
   | "plugin_duplicate_id"
   | "plugin_not_found"
-  | "plugin_ambiguous_name";
+  | "plugin_ambiguous_name"
+  | "plugin_tools_declaration_invalid"
+  | "plugin_tool_declaration_invalid"
+  | "plugin_ui_declaration_invalid"
+  | "plugin_ui_panel_declaration_invalid"
+  // 区块 2：进程内工具运行时阶段（spec core/specs/plugin-in-process-tools.md），全部 warning。
+  | "plugin_tools_runtime_unavailable"
+  | "plugin_tools_runtime_invalid"
+  // 区块 4：entry import 超过加载预算仍未 resolve（放弃式超时，spec plugin-lifecycle L9）。
+  | "plugin_tools_runtime_timeout"
+  | "plugin_tools_permission_unknown"
+  | "plugin_tools_timeout_clamped"
+  | "plugin_tools_name_conflict";
 
 export interface PluginUserConfigOption {
   default?: string | number | boolean;
@@ -93,8 +121,12 @@ export interface PluginHookDetail {
   type: "command" | "process";
 }
 
-/** 详情 UI 的组件分组类型，顺序与展示一致：agent / command / skill / hook / mcp。 */
-export type PluginComponentKind = "agent" | "command" | "skill" | "hook" | "mcp";
+/**
+ * 详情 UI 的组件分组类型，顺序与展示一致：agent / command / skill / hook / ui / mcp / tool。
+ * `ui` 与 `tool` 是扩展声明段（`manifest.ui` / `manifest.tools`）枚举出的组件，区块 1 只声明、
+ * 不接运行时（运行时分别由区块 3 / 区块 2 接入）。
+ */
+export type PluginComponentKind = "agent" | "command" | "skill" | "hook" | "ui" | "mcp" | "tool";
 
 export interface PluginComponentItem {
   name: string;
@@ -138,6 +170,67 @@ export interface PluginStoreListing {
   requiresPaidPlan?: boolean;
 }
 
+// ============================================================
+// 扩展声明段（Extension Declaration）：清单 `tools` / `ui` 两段。
+// 区块 1 只有声明语义（读取 / 校验 / 枚举）；entry 只是路径，区块 1 不打开它。
+// ============================================================
+
+/** 扩展代码运行时；区块 2 可扩枚举。 */
+export type PluginExtensionRuntime = "node-esm";
+
+/** `manifest.tools` 里的单个工具条目（动作类扩展）。 */
+export interface PluginToolDeclaration {
+  /** /^[a-z][a-z0-9_]{0,63}$/，插件内唯一。 */
+  name: string;
+  /** 必填非空：详情页不伪造描述，区块 2 的模型也靠它决定何时调用。 */
+  description: string;
+  /** 正整数；缺省值由区块 2 定。 */
+  timeoutMs?: number;
+  /** kebab-case；词表由区块 2 的 spec 定义，区块 1 只约束格式。 */
+  permissions?: string[];
+}
+
+export interface PluginToolsDeclaration {
+  runtime: PluginExtensionRuntime;
+  /** 插件根内相对路径。 */
+  entry: string;
+  /** 至少 1 项。 */
+  tools: PluginToolDeclaration[];
+}
+
+/** `manifest.ui.panels[]` 里的单个面板条目（界面类扩展）。 */
+export interface PluginUiPanelDeclaration {
+  /** /^[a-z][a-z0-9-]{0,63}$/，插件内唯一。 */
+  id: string;
+  /** 必填非空。 */
+  title: string;
+  titleI18n?: Record<string, string>;
+  /** 插件根内相对路径，区块 3 约定为 HTML 文档。 */
+  entry: string;
+  /** 面板挂载位置：挂载点注册表 id（shared EXTENSION_PANEL_MOUNT_POINTS；区块 3 治理 U3-4）。 */
+  location: ExtensionPanelMountPointId;
+  /** 展示范围（词表 EXTENSION_PANEL_SCOPES）：always（缺省）/ session / draft。 */
+  scope?: ExtensionPanelScope;
+  /** 排布（词表 EXTENSION_PANEL_LAYOUTS）：stack 可并排（缺省）/ exclusive 必须独占该槽位。 */
+  layout?: ExtensionPanelLayout;
+  /** 悬浮窗外观（词表 EXTENSION_PANEL_APPEARANCES）：window 带宿主外壳（缺省）/ bare 无边框多实例。 */
+  appearance?: ExtensionPanelAppearance;
+  /**
+   * 图标入口槽位（sidebar-item / header-action）的宿主内置图标 id（shared
+   * EXTENSION_PANEL_ICONS）；只校验格式，词表外 id 由 UI 投影回退，不拒载面板。
+   */
+  icon?: string;
+  /** 词表由区块 3 的 spec 定义，区块 1 只约束格式。 */
+  permissions?: string[];
+}
+
+export interface PluginUiDeclaration {
+  /** 至少 1 项。 */
+  panels: PluginUiPanelDeclaration[];
+  /** 插件 logo（插件根内的图片相对路径）：Dock 图标位与设置页展示。 */
+  logo?: string;
+}
+
 export interface PluginManifest {
   agents?: unknown;
   author?: unknown;
@@ -156,6 +249,10 @@ export interface PluginManifest {
   repository?: string;
   settings?: unknown;
   skills?: unknown;
+  /** 扩展声明段：动作类扩展；经校验后由 loader 写回，非法时段为 undefined。 */
+  tools?: PluginToolsDeclaration;
+  /** 扩展声明段：界面类扩展；经校验后由 loader 写回，非法时段为 undefined。 */
+  ui?: PluginUiDeclaration;
   userConfig?: Record<string, PluginUserConfigOption>;
   version?: string;
 }
@@ -164,6 +261,10 @@ export interface PluginConfig {
   dirs: string[];
   enabled: boolean;
   enabledPlugins: Record<string, boolean>;
+  /**
+   * 市场订阅已下线（P17）：该字段只作类型占位，加载与解析层必须彻底忽略残留值
+   * （按未知字段处理——不报错、不生效），由这些市场安装的存量插件不再被发现。
+   */
   extraKnownMarketplaces: Record<string, PluginMarketplaceConfig>;
   options: Record<string, PluginOptionValues>;
   suppressedBuiltins: string[];
@@ -172,6 +273,16 @@ export interface PluginConfig {
 export interface PluginMetadata {
   /** manifest（plugin.json）里的作者名，规范化为字符串；商店信息缺失时作为详情页回退。 */
   author?: string;
+  /**
+   * 区块 1 校验写回后的 `tools` 声明段投影；仅描述，不构成运行时资格——
+   * 进程内工具的信任裁决在 loader（source === "extension" && enabled）。
+   */
+  tools?: PluginToolsDeclaration;
+  /**
+   * 区块 3 校验写回后的 `ui` 声明段投影；仅描述。沙箱挂载与桥能力裁决在 UI 宿主
+   * （权限词表校验 / 交集下发，spec U3-14），此处不构成运行时资格。
+   */
+  ui?: PluginUiDeclaration;
   authorUrl?: string;
   commandRootCount: number;
   /**
@@ -280,3 +391,6 @@ export interface PluginPort {
     options?: PluginOperationOptions,
   ): Promise<PluginLoadOutcome>;
 }
+
+// 区块 2：进程内工具契约（权限词表 / 模块契约 / ExtensionToolPort）。
+export * from "./extension-tools.js";

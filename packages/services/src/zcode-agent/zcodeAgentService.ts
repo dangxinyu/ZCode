@@ -35,10 +35,11 @@ import {
   zcodeBrowserListParamsSchema,
   zcodeBrowserExecuteParamsSchema,
   zcodePluginsConfigureResultSchema,
-  zcodePluginsInstallResultSchema,
   zcodePluginsListResultSchema,
-  zcodePluginsMarketplaceMutationResultSchema,
   zcodePluginsOverviewResultSchema,
+  zcodePluginsPanelAssetGetResultSchema,
+  zcodePluginsPanelDataGetResultSchema,
+  zcodePluginsPanelDataSetResultSchema,
   zcodeProcessChildProcessesResultSchema,
   type ZCodeProcessChildProcess,
   zcodeSkillsReferenceCatalogResultSchema,
@@ -51,8 +52,9 @@ import {
   zcodePluginsResolveSuggestedReferenceResultSchema,
   zcodePluginOperationProgressNotificationSchema,
   zcodePluginsRestoreBuiltinResultSchema,
+  zcodePluginsInstallResultSchema,
+  zcodePluginsReconcileResultSchema,
   zcodePluginsSetEnabledResultSchema,
-  zcodePluginsCancelOperationResultSchema,
   zcodePluginsUninstallResultSchema,
   zcodePluginsValidateResultSchema,
   zcodePluginsDescribeResultSchema,
@@ -74,6 +76,10 @@ import {
   zcodeOrchestrationBindPlanNodesParamsSchema,
   zcodeOrchestrationMarkPlanNodesStaleParamsSchema,
   zcodeOrchestrationMarkPlanNodesStaleResultSchema,
+  zcodeFeatureKnowledgeSearchParamsSchema,
+  zcodeFeatureKnowledgeReadParamsSchema,
+  zcodeFeatureKnowledgeProposeParamsSchema,
+  zcodeFeatureKnowledgeListUsageParamsSchema,
   OFF_PEAK_PROVIDER_IDS,
   zcodeComputerUseOperationEventSchema,
   zcodeProviderRuntimeHeadersCancelledSchema,
@@ -106,6 +112,7 @@ import {
   zcodeWorkspacePresentationSchema,
   zcodeWorkspaceCancelGenerateTextResultSchema,
   zcodeWorkspaceGenerateTextResultSchema,
+  zcodeWorkspaceEmbedTextResultSchema,
   zcodeWorkspaceHookTrustGrantResultSchema,
   zcodeWorkspaceUpdateInteractionPreferencesResultSchema,
   zcodeWorkspaceUpdateModelIoPreferencesResultSchema,
@@ -152,16 +159,15 @@ import type {
   ZCodeAgentBackgroundBashOutputParams,
   ZCodeAgentAppRuntimePreferences,
   ZCodeAgentRuntimeLifecycleEvent,
-  ZCodeAgentAddPluginMarketplaceParams,
+  ZCodeAgentRuntimeExitedEvent,
   ZCodeAgentAppUsageParams,
-  ZCodeAgentCancelPluginOperationParams,
   ZCodeAgentCompactParams,
   ZCodeAgentConfigurePluginParams,
   ZCodeAgentResetPluginConfigParams,
   ZCodeAgentCreateSessionParams,
-  ZCodeAgentInstallPluginParams,
   ZCodeAgentGenerateWorkspaceTextParams,
   ZCodeAgentTestModelConnectivityParams,
+  ZCodeAgentEmbedTextParams,
   ZCodeAgentGoalParams,
   ZCodeAgentGrantWorkspaceHookTrustParams,
   ZCodeAgentInitializeResult,
@@ -171,7 +177,6 @@ import type {
   ZCodeAgentReadSessionEventsParams,
   ZCodeAgentReadSessionMessagesParams,
   ZCodeAgentReadSessionParams,
-  ZCodeAgentRemovePluginMarketplaceParams,
   ZCodeAgentRespondSessionRuntimePreferencesParams,
   ZCodeAgentResumeSessionParams,
   ZCodeAgentSendPromptParams,
@@ -194,11 +199,11 @@ import type {
   ZCodeAgentSavedWorkflowTarget,
   ZCodeAgentUpdateSavedWorkflowMetaParams,
   ZCodeAgentResolveSuggestedPluginReferenceParams,
+  ZCodeAgentInstallPluginParams,
+  ZCodeAgentUpgradePluginParams,
   ZCodeAgentPluginViewParams,
   ZCodeAgentUninstallPluginParams,
-  ZCodeAgentUpdatePluginParams,
   ZCodeAgentRestoreBuiltinPluginParams,
-  ZCodeAgentUpdatePluginMarketplaceParams,
   ZCodeAgentValidatePluginParams,
   ZCodeAgentDescribePluginParams,
   ZCodeAgentListMcpServerStatusesParams,
@@ -311,6 +316,7 @@ import type { ZCodeAgentProcessManagerOptions } from "./zcodeAgentProcessManager
 import type { IOffPeakTaskService } from "#src/session/offPeakTask.js";
 import type { IOrchestrationTaskService } from "#src/zcode-agent/orchestrationTaskService.js";
 import type { IOrchestrationPlanService } from "#src/zcode-agent/orchestrationPlanService.js";
+import type { IFeatureKnowledgeService } from "#src/feature-knowledge/featureKnowledge.js";
 import {
   ZCodeProtocolRequestTimeoutError,
   type ZCodeProtocolClient,
@@ -338,7 +344,6 @@ const MCP_STATUS_LANE_IDLE_TIMEOUT_MS = 5 * 60_000;
 const PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS = 5 * 60_000;
 /** 资源管理器每秒刷新；子进程映射是纯内存请求，超时就当本轮无映射，不能拖慢采样节拍。 */
 const CHILD_PROCESSES_REQUEST_TIMEOUT_MS = 800;
-const PLUGIN_OPERATION_CANCEL_REQUEST_TIMEOUT_MS = 5_000;
 const SESSION_COMPACT_REQUEST_TIMEOUT_MS = 5 * 60_000;
 
 interface PendingPermissionRequest {
@@ -917,6 +922,9 @@ interface CreateZCodeAgentServiceOptions extends Omit<
   resolveOrchestrationTaskService?: () => IOrchestrationTaskService | undefined;
   // 编排计划服务（spec: orchestration-plan.md）：proposePlan 反向请求的执行面。
   resolveOrchestrationPlanService?: () => IOrchestrationPlanService | undefined;
+  // 功能点知识库服务（spec: feature-knowledge.md）：featureKnowledge/* 反向请求的执行面。
+  // 所有会话可用（端口在场即启用）；commit/reject 仅 UI，不进此协议。
+  resolveFeatureKnowledgeService?: () => IFeatureKnowledgeService | undefined;
   /**
    * browser-use 执行桥：把 agent 的 interaction/browserExecute 反向请求转发到 main
    * （WebContentsView+CDP）。desktop host 装配时注入；缺省（纯 CLI/远控无 main）则
@@ -935,10 +943,17 @@ interface CreateZCodeAgentServiceOptions extends Omit<
       mcpKey: string;
       pluginId: string;
       targetOrigin: string;
-      workspace: { workspaceIdentity?: string; workspaceKey: string; workspacePath: string };
+      workspace: {
+        workspaceIdentity?: string;
+        workspaceKey: string;
+        workspacePath: string;
+      };
     }): Promise<
       | { ok: true; headers: Record<string, string> }
-      | { ok: false; reason: "official_auth_unavailable" | "official_auth_plan_required" }
+      | {
+          ok: false;
+          reason: "official_auth_unavailable" | "official_auth_plan_required";
+        }
     >;
   };
   /**
@@ -1155,7 +1170,10 @@ export function createZCodeAgentService(
   >();
   // v4 conversation 帧 fan-out：workspace 级 emitter，renderer 侧按 topic 自行路由。
   const conversationFrameEmitters = new Map<string, Emitter<ConversationTopicWireCandidate>>();
-  const localTtftFactsEmitter = new Emitter<{ workspaceKey: string; facts: LocalTtftFacts }>();
+  const localTtftFactsEmitter = new Emitter<{
+    workspaceKey: string;
+    facts: LocalTtftFacts;
+  }>();
   const conversationTelemetryFactEmitters = new Map<string, Emitter<ConversationTelemetryFact>>();
   const cuaPermissionObservationEmitter = new Emitter<ZCodeAgentCuaPermissionObservation>();
   // sessions-index 帧 fan-out：与 conversation 同一 conversationFrame 通知，按 topic 前缀分流到此 emitter。
@@ -2767,6 +2785,166 @@ export function createZCodeAgentService(
           return;
         }
 
+        if (request.method === zcodeProtocolMethods.featureKnowledgeSearch) {
+          const parsed = zcodeFeatureKnowledgeSearchParamsSchema.safeParse(request.params);
+          if (!parsed.success) {
+            void client.respondError(request.id, {
+              code: -32602,
+              message: "Invalid featureKnowledge search params",
+              data: parsed.error.flatten(),
+            });
+            return;
+          }
+          void (async () => {
+            try {
+              const service = options?.resolveFeatureKnowledgeService?.();
+              if (!service) {
+                await client.respondError(request.id, {
+                  code: -32601,
+                  message: "Feature knowledge service is unavailable on this host",
+                });
+                return;
+              }
+              const result = await service.searchFeatures(parsed.data.query, {
+                sessionId: parsed.data.sessionId,
+                workspaceKey: workspace.workspaceIdentity?.trim() || workspace.workspacePath,
+                tool: parsed.data.tool,
+              });
+              await client.respond(request.id, result);
+            } catch (error) {
+              await client.respondError(request.id, {
+                code: -32603,
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+          })();
+          return;
+        }
+
+        if (request.method === zcodeProtocolMethods.featureKnowledgeRead) {
+          const parsed = zcodeFeatureKnowledgeReadParamsSchema.safeParse(request.params);
+          if (!parsed.success) {
+            void client.respondError(request.id, {
+              code: -32602,
+              message: "Invalid featureKnowledge read params",
+              data: parsed.error.flatten(),
+            });
+            return;
+          }
+          void (async () => {
+            try {
+              const service = options?.resolveFeatureKnowledgeService?.();
+              if (!service) {
+                await client.respondError(request.id, {
+                  code: -32601,
+                  message: "Feature knowledge service is unavailable on this host",
+                });
+                return;
+              }
+              const detail = await service.readFeature(parsed.data.featureId, {
+                sessionId: parsed.data.sessionId,
+                workspaceKey: workspace.workspaceIdentity?.trim() || workspace.workspacePath,
+              });
+              await client.respond(request.id, {
+                feature: detail?.feature ?? null,
+                versions: detail?.versions ?? [],
+                relations: detail?.relations ?? [],
+              });
+            } catch (error) {
+              await client.respondError(request.id, {
+                code: -32603,
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+          })();
+          return;
+        }
+
+        if (request.method === zcodeProtocolMethods.featureKnowledgePropose) {
+          const parsed = zcodeFeatureKnowledgeProposeParamsSchema.safeParse(request.params);
+          if (!parsed.success) {
+            void client.respondError(request.id, {
+              code: -32602,
+              message: "Invalid featureKnowledge propose params",
+              data: parsed.error.flatten(),
+            });
+            return;
+          }
+          void (async () => {
+            try {
+              const service = options?.resolveFeatureKnowledgeService?.();
+              if (!service) {
+                await client.respondError(request.id, {
+                  code: -32601,
+                  message: "Feature knowledge service is unavailable on this host",
+                });
+                return;
+              }
+              const params = parsed.data;
+              const proposal = await service.propose({
+                featureId: params.featureId ?? null,
+                proposedName: params.proposedName,
+                proposedAliases: params.proposedAliases,
+                proposedDomain: params.proposedDomain,
+                proposedAnchors: params.proposedAnchors,
+                proposedRelations: params.proposedRelations,
+                proposedParentName: params.proposedParentName,
+                docMd: params.docMd,
+                changeSummary: params.changeSummary,
+                source: {
+                  ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+                  ...(params.traceId ? { traceId: params.traceId } : {}),
+                  workspaceKey: workspace.workspaceIdentity?.trim() || workspace.workspacePath,
+                  origin: "session",
+                },
+              });
+              await client.respond(request.id, {
+                proposalId: proposal.id,
+                status: proposal.status,
+                featureId: proposal.featureId,
+              });
+            } catch (error) {
+              await client.respondError(request.id, {
+                code: -32603,
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+          })();
+          return;
+        }
+
+        if (request.method === zcodeProtocolMethods.featureKnowledgeListUsage) {
+          const parsed = zcodeFeatureKnowledgeListUsageParamsSchema.safeParse(request.params);
+          if (!parsed.success) {
+            void client.respondError(request.id, {
+              code: -32602,
+              message: "Invalid featureKnowledge listUsage params",
+              data: parsed.error.flatten(),
+            });
+            return;
+          }
+          void (async () => {
+            try {
+              const service = options?.resolveFeatureKnowledgeService?.();
+              if (!service) {
+                await client.respondError(request.id, {
+                  code: -32601,
+                  message: "Feature knowledge service is unavailable on this host",
+                });
+                return;
+              }
+              const usage = await service.listUsage(parsed.data.sessionIds);
+              await client.respond(request.id, { usage });
+            } catch (error) {
+              await client.respondError(request.id, {
+                code: -32603,
+                message: error instanceof Error ? error.message : String(error),
+              });
+            }
+          })();
+          return;
+        }
+
         if (request.method === zcodeProtocolMethods.orchestrationProposePlan) {
           const parsed = zcodeOrchestrationProposePlanParamsSchema.safeParse(request.params);
           if (!parsed.success) {
@@ -3472,7 +3650,10 @@ export function createZCodeAgentService(
           },
         );
       }
-      throw createProviderNotReadyError({ snapshot: readinessSnapshot, workspace: params });
+      throw createProviderNotReadyError({
+        snapshot: readinessSnapshot,
+        workspace: params,
+      });
     }
 
     const entry = await getOrStartReadOnlyClient(params);
@@ -3523,6 +3704,40 @@ export function createZCodeAgentService(
     return (await getOrStartReadOnlyClient(params)).client;
   }
 
+  /**
+   * 区块 4 热应用扇出（spec bootstrap/specs/plugin-lifecycle.md L1 / L5）：插件管理在独立
+   * 管理进程里落盘，会话注册表在各会话进程里——把 `plugins/reconcile` 发给同一宿主上的
+   * 全部活跃会话 client（扩展插件是 user 级，与工作区无关）。只走既有活跃 client（它们
+   * 已由 owner/lease 路由归属），不新拉进程；best-effort，失败只记日志——下一次 App
+   * 构建会走同一 loader 收敛。管理进程恒在本机（固定 cwd 的控制面进程），所以只扇出
+   * 本机 client；远程连接有各自的 agent service 实例，由那一侧的同一入口扇出。
+   */
+  async function reconcileActiveSessionsAfterExtensionChange(): Promise<void> {
+    const targets = [...activeClientsByWorkspaceKey.values()].filter(
+      (active) =>
+        !(
+          active.workspace.workspaceIdentity &&
+          isRemoteWorkspaceIdentity(active.workspace.workspaceIdentity)
+        ),
+    );
+    await Promise.all(
+      targets.map(async (active) => {
+        try {
+          await active.client.request(
+            zcodeProtocolMethods.pluginsReconcile,
+            { workspace: buildWorkspaceRef(active.workspace) },
+            zcodePluginsReconcileResultSchema,
+            { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
+          );
+        } catch (error) {
+          logger.warn(undefined, "扩展插件热应用扇出失败（下次 App 构建会收敛）", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }),
+    );
+  }
+
   async function getPluginManagementClient(): Promise<ZCodeProtocolClient> {
     const workspace = { workspacePath: ensurePluginManagementWorkspacePath() };
     const client = await pluginProcessManager.getClient(workspace);
@@ -3560,9 +3775,14 @@ export function createZCodeAgentService(
       if (!isReusableActiveClientEntry(active.workspace, active)) {
         continue;
       }
-      return { client: active.client, workspace: buildWorkspaceRef(active.workspace) };
+      return {
+        client: active.client,
+        workspace: buildWorkspaceRef(active.workspace),
+      };
     }
-    const managementWorkspace = { workspacePath: ensurePluginManagementWorkspacePath() };
+    const managementWorkspace = {
+      workspacePath: ensurePluginManagementWorkspacePath(),
+    };
     const client = await getPluginManagementClient();
     return { client, workspace: buildWorkspaceRef(managementWorkspace) };
   }
@@ -3573,7 +3793,10 @@ export function createZCodeAgentService(
     params: ZCodeAgentSavedWorkflowTarget,
   ): Promise<{ client: ZCodeProtocolClient; workspace: ZCodeWorkspaceRef }> {
     if (savedWorkflowTargetHasWorkspace(params)) {
-      return { client: await getReadOnlyClient(params), workspace: buildWorkspaceRef(params) };
+      return {
+        client: await getReadOnlyClient(params),
+        workspace: buildWorkspaceRef(params),
+      };
     }
     return resolveGlobalSavedWorkflowCarrier();
   }
@@ -3844,7 +4067,11 @@ export function createZCodeAgentService(
       try {
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionCreate,
-          buildSessionCreateParams({ ...params, offPeakToolEnabled, dynamicWorkflowEnabled }),
+          buildSessionCreateParams({
+            ...params,
+            offPeakToolEnabled,
+            dynamicWorkflowEnabled,
+          }),
           zcodeSessionStateSnapshotSchema,
           sessionTraceId ? { trace: { traceId: sessionTraceId } } : undefined,
         );
@@ -3956,7 +4183,11 @@ export function createZCodeAgentService(
       try {
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionResume,
-          buildSessionResumeParams({ ...params, offPeakToolEnabled, dynamicWorkflowEnabled }),
+          buildSessionResumeParams({
+            ...params,
+            offPeakToolEnabled,
+            dynamicWorkflowEnabled,
+          }),
           zcodeSessionStateSnapshotSchema,
         );
         const sessionTraceId = rememberSessionTrace(params, snapshot) ?? cachedTraceId;
@@ -4305,6 +4536,59 @@ export function createZCodeAgentService(
       }
     },
 
+    // 区块 3：扩展面板（spec: packages/ui/specs/plugin-ui-sandbox.md）。与 listPlugins
+    // 同为无会话读取面，走 plugin management client；不重试（panelAsset 读文件很快，
+    // 超时说明 agent 异常，交给调用方按失败占位处理）。
+    async getPluginPanelAsset(
+      params: ZCodeAgentPluginViewParams & { pluginId: string; path: string },
+    ) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        zcodeProtocolMethods.pluginsPanelAssetGet,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          path: params.path,
+        },
+        zcodePluginsPanelAssetGetResultSchema,
+      );
+    },
+
+    async getPluginPanelData(
+      params: ZCodeAgentPluginViewParams & { pluginId: string; key: string },
+    ) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        zcodeProtocolMethods.pluginsPanelDataGet,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          key: params.key,
+        },
+        zcodePluginsPanelDataGetResultSchema,
+      );
+    },
+
+    async setPluginPanelData(
+      params: ZCodeAgentPluginViewParams & {
+        pluginId: string;
+        key: string;
+        value: unknown;
+      },
+    ) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        zcodeProtocolMethods.pluginsPanelDataSet,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          key: params.key,
+          value: params.value,
+        },
+        zcodePluginsPanelDataSetResultSchema,
+      );
+    },
+
     async getPluginReferenceCatalog(params: ZCodeAgentPluginReferenceCatalogParams) {
       // Plugin 引用 catalog 必须打到持有 session 记录的 workspace agent client
       // （getReadOnlyClient 优先复用 active client），不能走独立 plugin management 进程——
@@ -4356,7 +4640,12 @@ export function createZCodeAgentService(
       const { client, workspace } = await resolveSavedWorkflowCarrier(params);
       return client.request(
         zcodeProtocolMethods.workflowsUpdateMeta,
-        { workspace, name: params.name, meta: params.meta, ...savedWorkflowScopeParam(params) },
+        {
+          workspace,
+          name: params.name,
+          meta: params.meta,
+          ...savedWorkflowScopeParam(params),
+        },
         zcodeWorkflowsUpdateMetaResultSchema,
       );
     },
@@ -4403,7 +4692,7 @@ export function createZCodeAgentService(
         {
           workspace: buildWorkspaceRef(params),
           stableId: params.stableId,
-          operationId: params.operationId,
+          ...(params.operationId ? { operationId: params.operationId } : {}),
           clientMode: params.clientMode,
           deliveryKind: params.deliveryKind,
         },
@@ -4430,7 +4719,11 @@ export function createZCodeAgentService(
               zcodeProtocolMethods.processChildProcesses,
               {},
               zcodeProcessChildProcessesResultSchema,
-              { timeoutMs: CHILD_PROCESSES_REQUEST_TIMEOUT_MS, lifecycle: "observation", signal },
+              {
+                timeoutMs: CHILD_PROCESSES_REQUEST_TIMEOUT_MS,
+                lifecycle: "observation",
+                signal,
+              },
             );
             children = result.processes;
           } catch {
@@ -4460,78 +4753,45 @@ export function createZCodeAgentService(
       );
     },
 
-    async addPluginMarketplace(params: ZCodeAgentAddPluginMarketplaceParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsMarketplaceAdd,
-        {
-          workspace: buildWorkspaceRef(params),
-          source: params.source,
-          ...(params.dryRun !== undefined ? { dryRun: params.dryRun } : {}),
-          ...(params.operationId ? { operationId: params.operationId } : {}),
-        },
-        zcodePluginsMarketplaceMutationResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
-    async removePluginMarketplace(params: ZCodeAgentRemovePluginMarketplaceParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsMarketplaceRemove,
-        {
-          workspace: buildWorkspaceRef(params),
-          marketplace: params.marketplace,
-        },
-        zcodePluginsMarketplaceMutationResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
-    async updatePluginMarketplace(params: ZCodeAgentUpdatePluginMarketplaceParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsMarketplaceUpdate,
-        {
-          workspace: buildWorkspaceRef(params),
-          ...(params.marketplace ? { marketplace: params.marketplace } : {}),
-          ...(params.operationId ? { operationId: params.operationId } : {}),
-        },
-        zcodePluginsMarketplaceMutationResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
-    },
-
     async installPlugin(params: ZCodeAgentInstallPluginParams) {
       const client = await getPluginManagementClient();
-      return client.request(
+      const result = await client.request(
         zcodeProtocolMethods.pluginsInstall,
         {
           workspace: buildWorkspaceRef(params),
-          pluginName: params.pluginName,
-          marketplace: params.marketplace,
-          ...(params.scope ? { scope: params.scope } : {}),
-          ...(params.dryRun !== undefined ? { dryRun: params.dryRun } : {}),
-          ...(params.operationId ? { operationId: params.operationId } : {}),
+          sourcePath: params.sourcePath,
         },
         zcodePluginsInstallResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
+      if (result.plugin?.source === "extension") {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
     },
 
-    async cancelPluginOperation(params: ZCodeAgentCancelPluginOperationParams) {
+    async upgradePlugin(params: ZCodeAgentUpgradePluginParams) {
       const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsCancelOperation,
-        { operationId: params.operationId },
-        zcodePluginsCancelOperationResultSchema,
-        { timeoutMs: PLUGIN_OPERATION_CANCEL_REQUEST_TIMEOUT_MS },
+      // 被拒（清单非法 / name 不符 / 未安装）时 plugin 缺席，不扇出。
+      const result = await client.request(
+        zcodeProtocolMethods.pluginsUpgrade,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          sourcePath: params.sourcePath,
+        },
+        zcodePluginsInstallResultSchema,
+        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
+      if (result.plugin?.source === "extension") {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
     },
 
     async uninstallPlugin(params: ZCodeAgentUninstallPluginParams) {
       const client = await getPluginManagementClient();
-      return client.request(
+      const result = await client.request(
         zcodeProtocolMethods.pluginsUninstall,
         {
           workspace: buildWorkspaceRef(params),
@@ -4543,20 +4803,10 @@ export function createZCodeAgentService(
         zcodePluginsUninstallResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
-    },
-
-    async updatePlugin(params: ZCodeAgentUpdatePluginParams) {
-      const client = await getPluginManagementClient();
-      return client.request(
-        zcodeProtocolMethods.pluginsUpdate,
-        {
-          workspace: buildWorkspaceRef(params),
-          ...(params.pluginId ? { pluginId: params.pluginId } : {}),
-          ...(params.marketplace ? { marketplace: params.marketplace } : {}),
-        },
-        zcodePluginsInstallResultSchema,
-        { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
-      );
+      if ((params.pluginId ?? "").endsWith("@extension") && result.removedPlugin) {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
     },
 
     async restoreBuiltinPlugin(params: ZCodeAgentRestoreBuiltinPluginParams) {
@@ -4634,7 +4884,7 @@ export function createZCodeAgentService(
 
     async setPluginEnabled(params: ZCodeAgentSetPluginEnabledParams) {
       const client = await getPluginManagementClient();
-      return client.request(
+      const result = await client.request(
         zcodeProtocolMethods.pluginsSetEnabled,
         {
           workspace: buildWorkspaceRef(params),
@@ -4646,6 +4896,10 @@ export function createZCodeAgentService(
         zcodePluginsSetEnabledResultSchema,
         { timeoutMs: PLUGIN_MANAGEMENT_REQUEST_TIMEOUT_MS },
       );
+      if (params.pluginId.endsWith("@extension")) {
+        void reconcileActiveSessionsAfterExtensionChange();
+      }
+      return result;
     },
 
     async listAutomations(params: ZCodeAgentWorkspaceTarget) {
@@ -4822,6 +5076,25 @@ export function createZCodeAgentService(
           selection: params.selection,
         },
         zcodeProviderTestModelConnectivityResultSchema,
+        { signal: params.signal },
+      );
+    },
+
+    async embedText(params: ZCodeAgentEmbedTextParams) {
+      const client = await getClient(params);
+      await ensureAccountProviderConfigSynced({
+        client,
+        reason: "workspace_embed_text",
+        workspace: params,
+      });
+      return client.request(
+        zcodeProtocolMethods.workspaceEmbedText,
+        {
+          workspace: buildWorkspaceRef(params),
+          selection: params.selection,
+          texts: params.texts,
+        },
+        zcodeWorkspaceEmbedTextResultSchema,
         { signal: params.signal },
       );
     },
@@ -6010,6 +6283,10 @@ export function createZCodeAgentService(
 
     onAgentRuntimeLifecycle(listener: (event: ZCodeAgentRuntimeLifecycleEvent) => void) {
       return processManager.onRuntimeLifecycle(listener);
+    },
+
+    onAgentRuntimeExited(listener: (event: ZCodeAgentRuntimeExitedEvent) => void) {
+      return processManager.onRuntimeExited(listener);
     },
 
     async disposeWorkspace(params): Promise<void> {

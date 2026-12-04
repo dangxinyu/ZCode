@@ -1,6 +1,5 @@
 import { querySessionDebug } from "./session-debug.js";
 import {
-  zcodePluginsCancelOperationParamsSchema,
   zcodeProtocolMethods,
   zcodeWorkspaceCancelGenerateTextParamsSchema,
   zcodeWorkspaceHookTrustGrantParamsSchema,
@@ -30,6 +29,7 @@ import {
   createSession,
   forkSession,
   generateWorkspaceText,
+  embedWorkspaceText,
   goalSession,
   getTaskTokenUsage,
   getUsageStats,
@@ -53,19 +53,20 @@ import {
   testProviderModelConnectivity,
 } from "./workspace-model-runtime.js";
 import {
-  addPluginMarketplace,
   configurePlugin,
   describePlugin,
+  getPluginPanelAsset,
+  getPluginPanelData,
   getPluginsOverview,
   installPlugin,
+  reconcilePlugins,
+  upgradePlugin,
   listPlugins,
-  removePluginMarketplace,
   resetPluginConfig,
   restoreBuiltinPlugin,
   setPluginEnabled,
+  setPluginPanelData,
   uninstallPlugin,
-  updatePlugin,
-  updatePluginMarketplace,
   validatePlugin,
 } from "./plugins.js";
 import {
@@ -639,12 +640,23 @@ export class ZCodeProtocolAgentServer {
         );
       case zcodeProtocolMethods.workspaceCancelGenerateText:
         return this.cancelWorkspaceGenerateText(request.params);
+      case zcodeProtocolMethods.workspaceEmbedText:
+        return await this.withWorkspaceGenerateTextSignal(request, (signal) =>
+          embedWorkspaceText(this.context, request.params, signal),
+        );
       case zcodeProtocolMethods.providerTestModelConnectivity:
         return await testProviderModelConnectivity(this.context, request.params);
       case zcodeProtocolMethods.mcpList:
         return await listMcpServers(this.context, request.params);
       case zcodeProtocolMethods.pluginsList:
         return await listPlugins(this.context, request.params);
+      // 区块 3：扩展面板沙箱内容源与面板数据（spec U3-3 / U3-11）。
+      case zcodeProtocolMethods.pluginsPanelAssetGet:
+        return await getPluginPanelAsset(this.context, request.params);
+      case zcodeProtocolMethods.pluginsPanelDataGet:
+        return await getPluginPanelData(this.context, request.params);
+      case zcodeProtocolMethods.pluginsPanelDataSet:
+        return await setPluginPanelData(this.context, request.params);
       case zcodeProtocolMethods.pluginsReferenceCatalogWithCategory:
         return await getPluginReferenceCatalog(this.context, request.params, true);
       case zcodeProtocolMethods.pluginsReferenceCatalog:
@@ -677,26 +689,14 @@ export class ZCodeProtocolAgentServer {
         return listChildProcesses(this.context.deps.mcpTelemetry?.listProcesses() ?? []);
       case zcodeProtocolMethods.runtimeCapabilities:
         return { independentPlanState: true };
-      case zcodeProtocolMethods.pluginsMarketplaceAdd:
-        return await this.withPluginOperationSignal(request, (signal) =>
-          addPluginMarketplace(this.context, request.params, signal),
-        );
-      case zcodeProtocolMethods.pluginsMarketplaceRemove:
-        return await removePluginMarketplace(this.context, request.params);
-      case zcodeProtocolMethods.pluginsMarketplaceUpdate:
-        return await this.withPluginOperationSignal(request, (signal) =>
-          updatePluginMarketplace(this.context, request.params, signal),
-        );
       case zcodeProtocolMethods.pluginsInstall:
-        return await this.withPluginOperationSignal(request, (signal) =>
-          installPlugin(this.context, request.params, signal),
-        );
-      case zcodeProtocolMethods.pluginsCancelOperation:
-        return this.cancelPluginOperation(request.params);
+        return await installPlugin(this.context, request.params);
+      case zcodeProtocolMethods.pluginsUpgrade:
+        return await upgradePlugin(this.context, request.params);
+      case zcodeProtocolMethods.pluginsReconcile:
+        return await reconcilePlugins(this.context, request.params);
       case zcodeProtocolMethods.pluginsUninstall:
         return await uninstallPlugin(this.context, request.params);
-      case zcodeProtocolMethods.pluginsUpdate:
-        return await updatePlugin(this.context, request.params);
       case zcodeProtocolMethods.pluginsRestoreBuiltin:
         return await restoreBuiltinPlugin(this.context, request.params);
       case zcodeProtocolMethods.pluginsConfigure:
@@ -741,16 +741,6 @@ export class ZCodeProtocolAgentServer {
         this.pluginOperationControllers.delete(operationId);
       }
     }
-  }
-
-  private cancelPluginOperation(rawParams: unknown) {
-    const params = parseParams(zcodePluginsCancelOperationParamsSchema, rawParams);
-    const controller = this.pluginOperationControllers.get(params.operationId);
-    if (!controller) return { operationId: params.operationId, cancelled: false };
-    // 插件同步的可取消能力必须保留在 V4 server；仅按 operationId 中止对应链路。
-    controller.abort();
-    this.pluginOperationControllers.delete(params.operationId);
-    return { operationId: params.operationId, cancelled: true };
   }
 
   private async withWorkspaceGenerateTextSignal<T>(

@@ -19,23 +19,48 @@ export function resolveStartupPlugins(input: {
 }): PluginLoadOutcome {
   const pluginStorageRoot =
     input.options.pluginStorageRoot ?? getPluginStorageRoot(input.cliStorageRoot);
-  const pluginOutcome = discoverNodePluginsSync({
-    config: input.configResult.config.plugins,
-    env: input.env ?? process.env,
-    officialPluginRoots: resolveOfficialPluginRoots({
-      extraRoots: input.options.officialPluginRoots,
-      logger: input.logger,
+  let pluginOutcome: PluginLoadOutcome;
+  try {
+    pluginOutcome = discoverNodePluginsSync({
+      config: input.configResult.config.plugins,
+      env: input.env ?? process.env,
+      officialPluginRoots: resolveOfficialPluginRoots({
+        extraRoots: input.options.officialPluginRoots,
+        logger: input.logger,
+        storageRoot: pluginStorageRoot,
+        suppressedBuiltins: new Set(input.configResult.config.plugins.suppressedBuiltins),
+      }),
+      // defaultEnabled 的 official plugin (如 skill-creator) 只有在这里
+      // 把名单传给 discoverNodePluginsSync 才会真正默认开启。CLI 子命令路径
+      // (resolveZCodePlugins) 和应用启动路径都要传，否则 `/skill skill-creator` 在会话里
+      // 报 "Skill not found: skill-creator"，但 `zcode plugins list` 却显示它是 enabled。
+      officialPluginsEnabledByDefault: DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS,
       storageRoot: pluginStorageRoot,
-      suppressedBuiltins: new Set(input.configResult.config.plugins.suppressedBuiltins),
-    }),
-    // defaultEnabled 的 official plugin (如 skill-creator) 只有在这里
-    // 把名单传给 discoverNodePluginsSync 才会真正默认开启。CLI 子命令路径
-    // (resolveZCodePlugins) 和应用启动路径都要传，否则 `/skill skill-creator` 在会话里
-    // 报 "Skill not found: skill-creator"，但 `zcode plugins list` 却显示它是 enabled。
-    officialPluginsEnabledByDefault: DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS,
-    storageRoot: pluginStorageRoot,
-    workingDirectory: input.workingDirectory,
-  });
+      workingDirectory: input.workingDirectory,
+    });
+  } catch (error) {
+    // 兜底隔离：即便插件存储目录本身发生不可预期的文件系统故障，也不能阻断应用启动与核心会话能力。
+    const message = error instanceof Error ? error.message : String(error);
+    input.logger?.warn?.("Plugin resolution failed during startup; continuing without plugins", {
+      error: message,
+      pluginStorageRoot,
+    });
+    pluginOutcome = {
+      commandRoots: [],
+      diagnostics: [
+        {
+          code: "plugin_root_not_found",
+          message: `Plugin startup discovery failed: ${message}`,
+          path: pluginStorageRoot,
+          severity: "error",
+        },
+      ],
+      hooks: {},
+      mcpServers: {},
+      plugins: [],
+      skillRoots: [],
+    };
+  }
   input.startupTimer.mark("ZCode plugins resolved", {
     context: {
       commandRootCount: pluginOutcome.commandRoots.length,

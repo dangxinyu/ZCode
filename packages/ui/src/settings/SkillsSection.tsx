@@ -37,7 +37,7 @@ import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 import { buildSkillMentionMarkdown } from "@/mentions/mentionMarkdown.js";
 import { filterSkillsForProvider } from "@/lib/skillSourceFilter.js";
 import { invalidateDeferredDraftSessionForSkillChange } from "@/lib/zcodeDraftSkillInvalidation.js";
-import { PluginStoreAvatar } from "@/settings/PluginStoreAvatar.js";
+import { PluginAvatar } from "@/settings/PluginAvatar.js";
 import { SettingsResourceHeaderActions } from "@/settings/SettingsResourceHeaderActions.js";
 import {
   SettingsResourceGroupHeader,
@@ -49,10 +49,7 @@ import {
   PluginLoadingState,
   PluginSearchEmptyState,
 } from "@/settings/PluginInstallEmptyState.js";
-import {
-  resolvePluginDisplayName,
-  resolveUniquePluginListingByName,
-} from "@/settings/pluginStoreListing.js";
+import { resolvePluginDisplayName } from "@zcode/shared";
 import { groupSkillsByPlugin } from "@/settings/pluginManagedResourceGroups.js";
 import { SkillsImportDialog } from "@/settings/ExternalAgentImportDialog.js";
 import { formatRemoteSkillSyncTarget } from "@/settings/RemoteSkillSyncDialog.js";
@@ -152,8 +149,6 @@ interface SkillsSectionProps {
   onVisibleCountChange?: (count: number) => void;
   onCreateTask?: (request?: CreateTaskRequest) => void;
   onDetailOpenChange?: (open: boolean) => void;
-  onOpenPluginStore?: () => void;
-  showMarketplaceBreadcrumb?: boolean;
   reportDetailBreadcrumb?: boolean;
 }
 
@@ -167,8 +162,6 @@ export function SkillsSection({
   onVisibleCountChange,
   onCreateTask,
   onDetailOpenChange,
-  onOpenPluginStore,
-  showMarketplaceBreadcrumb = false,
   reportDetailBreadcrumb = false,
 }: SkillsSectionProps) {
   const { intl, locale } = useZCodeIntl();
@@ -176,10 +169,15 @@ export function SkillsSection({
   const baseServices = useBaseWorkspaceServices();
   const plugins = usePluginManagementStore((state) => state.plugins);
   const installedPlugins = usePluginManagementStore((state) => state.installedPlugins);
-  const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
+  // listing 元数据只来自官方 bundled 目录 join 的已安装列表；缺失时由 shared 回退 canonical 名称。
   const pluginListingById = useMemo(
-    () => new Map(availablePlugins.map((plugin) => [plugin.id, plugin.listing])),
-    [availablePlugins],
+    () =>
+      new Map(
+        installedPlugins.flatMap((plugin) =>
+          plugin.listing ? [[plugin.id, plugin.listing] as const] : [],
+        ),
+      ),
+    [installedPlugins],
   );
   const pluginWorkspacePath = usePluginManagementStore((state) => state.workspacePath);
   const pluginWorkspaceIdentity = usePluginManagementStore((state) => state.workspaceIdentity);
@@ -273,9 +271,9 @@ export function SkillsSection({
             ? resolvePluginDisplayName(
                 {
                   name: skill.pluginName,
-                  listing:
-                    (skill.pluginId ? pluginListingById.get(skill.pluginId) : undefined) ??
-                    resolveUniquePluginListingByName(availablePlugins, skill.pluginName),
+                  ...(skill.pluginId && pluginListingById.get(skill.pluginId)
+                    ? { listing: pluginListingById.get(skill.pluginId) }
+                    : {}),
                 },
                 locale,
               )
@@ -285,7 +283,7 @@ export function SkillsSection({
           return intl.formatMessage({ id: "settings.skills.scope.personal" });
       }
     },
-    [availablePlugins, intl, locale, pluginListingById, workspaceLabel],
+    [intl, locale, pluginListingById, workspaceLabel],
   );
 
   const renderDiagnosticCodeLabel = useCallback(
@@ -498,7 +496,12 @@ export function SkillsSection({
       new Map(
         plugins.map((plugin) => [
           plugin.id,
-          { name: plugin.name, listing: pluginListingById.get(plugin.id) },
+          {
+            name: plugin.name,
+            ...(pluginListingById.get(plugin.id)?.icon
+              ? { icon: pluginListingById.get(plugin.id)?.icon }
+              : {}),
+          },
         ]),
       ),
     [pluginListingById, plugins],
@@ -575,10 +578,7 @@ export function SkillsSection({
     const pluginIconItem = skill.pluginId
       ? pluginIconItemById.get(skill.pluginId)
       : skill.pluginName
-        ? {
-            name: skill.pluginName,
-            listing: resolveUniquePluginListingByName(availablePlugins, skill.pluginName),
-          }
+        ? { name: skill.pluginName }
         : undefined;
     return (
       <div
@@ -586,7 +586,7 @@ export function SkillsSection({
         className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-hover"
       >
         {skill.scope === "plugin" && pluginIconItem ? (
-          <PluginStoreAvatar item={pluginIconItem} className="size-9 bg-background" />
+          <PluginAvatar item={pluginIconItem} className="size-9 bg-background" />
         ) : (
           <div
             className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-foreground-subtle"
@@ -683,22 +683,8 @@ export function SkillsSection({
       {/* 独立 Skills 分区的详情是弹窗，不属于页面级导航；只有插件容器需要上报详情层级。 */}
       {reportDetailBreadcrumb && detailSkill ? (
         <SettingsBreadcrumbReporter
-          items={
-            showMarketplaceBreadcrumb
-              ? [
-                  {
-                    label: intl.formatMessage({ id: "settings.plugins.title" }),
-                    onSelect: () => setSelectedSkill(null),
-                  },
-                  { label: detailSkill.name },
-                ]
-              : [{ label: detailSkill.name }]
-          }
-          onSectionSelect={
-            showMarketplaceBreadcrumb && onOpenPluginStore
-              ? onOpenPluginStore
-              : () => setSelectedSkill(null)
-          }
+          items={[{ label: detailSkill.name }]}
+          onSectionSelect={() => setSelectedSkill(null)}
         />
       ) : null}
       {remoteSyncAction ? <div className="flex justify-end">{remoteSyncAction}</div> : null}
@@ -854,9 +840,9 @@ export function SkillsSection({
                   title={resolvePluginDisplayName(
                     {
                       name: group.label,
-                      listing:
-                        (group.pluginId ? pluginListingById.get(group.pluginId) : undefined) ??
-                        resolveUniquePluginListingByName(availablePlugins, group.label),
+                      ...(group.pluginId && pluginListingById.get(group.pluginId)
+                        ? { listing: pluginListingById.get(group.pluginId) }
+                        : {}),
                     },
                     locale,
                   )}

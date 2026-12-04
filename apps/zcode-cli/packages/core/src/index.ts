@@ -20,6 +20,8 @@ export type { ToolSchedule, ToolScheduleItem, ToolDependency } from "./tool/sche
 export { createToolRegistry, ToolRegistry, ToolRegistryImpl } from "./tool/registry.js";
 export { createToolExecutor, ToolExecutor, ToolExecutorImpl } from "./tool/executor.js";
 export { builtInTools, registerBuiltInTools } from "./tool/handlers/index.js";
+// 区块 2：扩展插件进程内工具的注册与重建（唯一路径，spec core/specs/plugin-in-process-tools.md）。
+export { registerExtensionTools, reconcileExtensionTools } from "./tool/extension-tools.js";
 // dwf driver 的 submit profile 运行时守卫要把 typed 声明换回通用声明。
 export {
   createSubmitResultToolEntry,

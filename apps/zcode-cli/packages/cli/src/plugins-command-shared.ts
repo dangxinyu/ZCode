@@ -15,15 +15,9 @@ export type PluginScope = "user" | "workspace";
  * 避免 `zcode plugins list` 这类轻命令把整个 bootstrap 图提前拉起来。
  */
 export const BOOTSTRAP_EXPORTS = {
-  addMarketplace: "addZCodePluginMarketplace",
-  getPluginsOverview: "getZCodePluginsOverview",
-  installPlugin: "installZCodeMarketplacePlugin",
   listPlugins: "listZCodePlugins",
-  removeMarketplace: "removeZCodePluginMarketplace",
   setPluginEnabled: "setZCodePluginEnabled",
   uninstallPlugin: "uninstallZCodeMarketplacePlugin",
-  updateMarketplace: "updateZCodePluginMarketplace",
-  updatePlugin: "updateZCodeMarketplacePlugin",
   validatePluginPath: "validateZCodePluginPath",
 } as const satisfies Record<string, keyof BootstrapModule>;
 
@@ -46,10 +40,8 @@ export interface PluginsCommandDependencies extends PluginsCommandOverrides {
 /** `zcode plugins` 子命令专属旗标；由 run.ts 的全局解析器收集后原样透传。 */
 export interface PluginsCommandFlags {
   all?: boolean;
-  available?: boolean;
   keepData?: boolean;
   scope?: string;
-  sparse?: readonly string[];
 }
 
 /** 参数用法错误：调用方打印 message + usage 并以 1 退出。 */
@@ -82,6 +74,16 @@ export function baseOptions(deps: PluginsCommandDependencies) {
   };
 }
 
+function splitPluginIdentifier(value: string): { name: string; marketplace?: string } {
+  const at = value.lastIndexOf("@");
+  if (at <= 0 || at === value.length - 1) return { name: value };
+  return { name: value.slice(0, at), marketplace: value.slice(at + 1) };
+}
+
+function ambiguousPluginError(ids: string[]): Error {
+  return new Error(`Plugin name is ambiguous, use <plugin>@<marketplace>: ${ids.join(", ")}`);
+}
+
 export function resolveScope(value: string | undefined): PluginScope | undefined {
   if (value === undefined) return undefined;
   if (value === "user") return "user";
@@ -90,12 +92,6 @@ export function resolveScope(value: string | undefined): PluginScope | undefined
     throw new PluginsUsageError("Scope 'local' is not supported by zcode. Use: user, project");
   }
   throw new PluginsUsageError(`Invalid scope '${value}'. Use: user, project`);
-}
-
-export function splitPluginIdentifier(value: string): { name: string; marketplace?: string } {
-  const at = value.lastIndexOf("@");
-  if (at <= 0 || at === value.length - 1) return { name: value };
-  return { name: value.slice(0, at), marketplace: value.slice(at + 1) };
 }
 
 export function hasErrors(diagnostics: readonly PluginDiagnostic[]): boolean {
@@ -113,10 +109,6 @@ export async function resolveLoadedPluginId(
   if (matches.length === 1 && matches[0]) return matches[0].id;
   if (matches.length > 1) throw ambiguousPluginError(matches.map((plugin) => plugin.id));
   throw new Error(`Plugin not found: ${identifier}`);
-}
-
-export function ambiguousPluginError(ids: string[]): Error {
-  return new Error(`Plugin name is ambiguous, use <plugin>@<marketplace>: ${ids.join(", ")}`);
 }
 
 export function confirmUninstall(ctx: RunContext, pluginId: string): Promise<boolean> {

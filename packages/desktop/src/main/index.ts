@@ -25,6 +25,11 @@ import {
   installLocalMediaPreviewProtocol,
   registerLocalMediaPreviewScheme,
 } from "./localMediaPreviewProtocol.js";
+import {
+  extensionPanelSourceRegistry,
+  installExtensionPanelProtocol,
+  registerExtensionPanelScheme,
+} from "./desktopExtensionPanelProtocol.js";
 import { createDesktopBrowserScreenshotSurfaceCoordinator } from "./browserView/browserScreenshotSurfaceCoordinatorWiring.js";
 import { EMBEDDED_BROWSER_PARTITION } from "./browserDataManager.js";
 import { EmbeddedBrowserJavaScriptDialogController } from "./embeddedBrowserJavaScriptDialog.js";
@@ -182,6 +187,7 @@ import { resolveCanonicalWslTarget } from "./desktopWslTargetResolver.js";
 import { setBrowserUseGuestWebContentsIdsProvider } from "./resourceManagerWindow.js";
 import { createDesktopHelpConfigReader } from "./desktopHelpConfig.js";
 import { registerPlatformIpcHandlers } from "./desktopMainIpcPlatform.js";
+import { guardStartupStep, runStartupStep } from "./desktopStartupSteps.js";
 import {
   loadCliMcpFromUserDirectory,
   migrateLegacyCommonMcp,
@@ -223,6 +229,7 @@ import { snapshotWindowsPackagedResources } from "./windowsInstallResourceLocks.
 import { mainMemoryDiagnosticsRegistry } from "./mainMemoryDiagnostics.js";
 
 registerLocalMediaPreviewScheme(protocol);
+registerExtensionPanelScheme(protocol);
 const localMediaPreviewPathRegistry = createLocalMediaPreviewPathRegistry();
 
 // e2e 由 Chromedriver 管理远程调试端口；如果这里继续固定到 9229，
@@ -936,7 +943,10 @@ async function prepareAppQuit(reason: string, kind: AppShutdownKind = "normal"):
   stopRemoteUsageArmsPeriodicSampling();
   disposeRendererActionTraceIpc?.();
   disposeRendererActionTraceIpc = undefined;
-  notifyStabilityAppExit("app_quit", logger, { exitCode: 0, exitKind: "normal" });
+  notifyStabilityAppExit("app_quit", logger, {
+    exitCode: 0,
+    exitKind: "normal",
+  });
 
   const cronSchedulerToDispose = cronScheduler;
   cronScheduler = null;
@@ -1391,15 +1401,27 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
   }
 });
 
-app.whenReady().then(async () => {
+const whenReadyStartup = app.whenReady().then(async () => {
   markMainLaunchAppReady();
-  installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
-    isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
-  });
+  logger.info("[startup] app ready, whenReady chain start");
+  // 启动链里的独立步骤一律经 runStartupStep / guardStartupStep：单步失败只记错并继续，
+  // 保证后面的 IPC 注册不被前置失败短路（每步完成有一条带步骤名的启动标记日志）。
+  await runStartupStep(logger, "install-local-media-preview-protocol", () =>
+    installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
+      isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
+    }),
+  );
+  await runStartupStep(logger, "install-extension-panel-protocol", () =>
+    installExtensionPanelProtocol(session.defaultSession.protocol, {
+      registry: extensionPanelSourceRegistry,
+    }),
+  );
   // Electron 的 net.request 只能在 app ready 后使用；灰度请求仍是旁路预热，不阻塞首个 Host。
   void desktopContextPromptRollout?.refresh();
-  installBrowserRestoreBootstrapProtocol(
-    session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
+  await runStartupStep(logger, "install-browser-restore-bootstrap-protocol", () =>
+    installBrowserRestoreBootstrapProtocol(
+      session.fromPartition(EMBEDDED_BROWSER_PARTITION).protocol,
+    ),
   );
   // Bootstrap: 从设置文件读取自定义数据目录，在所有 host 进程启动前生效
   let loadedBootstrapLocale = false;
@@ -1446,28 +1468,34 @@ app.whenReady().then(async () => {
     // 打包态必须与 NSIS 快捷方式使用同一 AUMID，否则 Shell 把它们当成不同应用。
     // 使用构建期产品身份，不依赖用户机器环境；开发态继续保持独立身份。
     app.setAppUserModelId(
-      resolveWindowsAppUserModelIdForFlavor(ZCODE_PRODUCT_FLAVOR, { isPackaged: app.isPackaged }),
+      resolveWindowsAppUserModelIdForFlavor(ZCODE_PRODUCT_FLAVOR, {
+        isPackaged: app.isPackaged,
+      }),
     );
   }
 
-  applyAppIcon(iconPath);
+  await runStartupStep(logger, "apply-app-icon", () => applyAppIcon(iconPath));
   if (!loadedBootstrapLocale) {
     currentApplicationLocale = resolveSystemApplicationLocale();
   }
-  installFinderOpenFolderWorkflow({
-    platform: process.platform,
-    locale: currentApplicationLocale,
-    homeDir: app.getPath("home"),
-    logger,
-  });
-  await installWindowsOpenFolderContextMenu({
-    platform: process.platform,
-    executablePath: process.execPath,
-    argv: process.argv,
-    isDefaultApp: Boolean(process.defaultApp),
-    locale: currentApplicationLocale,
-    logger,
-  });
+  await runStartupStep(logger, "install-finder-open-folder-workflow", () =>
+    installFinderOpenFolderWorkflow({
+      platform: process.platform,
+      locale: currentApplicationLocale,
+      homeDir: app.getPath("home"),
+      logger,
+    }),
+  );
+  await runStartupStep(logger, "install-windows-open-folder-context-menu", () =>
+    installWindowsOpenFolderContextMenu({
+      platform: process.platform,
+      executablePath: process.execPath,
+      argv: process.argv,
+      isDefaultApp: Boolean(process.defaultApp),
+      locale: currentApplicationLocale,
+      logger,
+    }),
+  );
   try {
     await applyDesktopChromiumNetworkPolicies(session, bootstrapSettings ?? {}, logger);
   } catch (error) {
@@ -1480,28 +1508,38 @@ app.whenReady().then(async () => {
     app.clearRecentDocuments();
   }
 
-  rebuildMenu();
-  configureDockMenu(
-    () =>
-      getDesktopMenuLabelByLocale(
-        currentApplicationLocale,
-        desktopMenuMessageIds.dockShowCurrentWindow,
-      ),
-    () => showCurrentWindowFromDock(primaryWindowCoordinator),
+  await runStartupStep(logger, "rebuild-menu", () => rebuildMenu());
+  await runStartupStep(logger, "configure-dock-menu", () =>
+    configureDockMenu(
+      () =>
+        getDesktopMenuLabelByLocale(
+          currentApplicationLocale,
+          desktopMenuMessageIds.dockShowCurrentWindow,
+        ),
+      () => showCurrentWindowFromDock(primaryWindowCoordinator),
+    ),
   );
-  createWindowsDesktopTray({
-    getLocale: () => currentApplicationLocale,
-    showCurrentWindow: () =>
-      primaryWindowCoordinator.ensurePrimaryWindow("tray-show-current-window"),
-    executeDesktopCommand: executeDesktopCommandForApp,
-    quitApp: () => {
-      markExplicitQuit("tray-quit");
-      app.quit();
-    },
-    logger,
-  });
+  await runStartupStep(logger, "create-windows-desktop-tray", () =>
+    createWindowsDesktopTray({
+      getLocale: () => currentApplicationLocale,
+      showCurrentWindow: () =>
+        primaryWindowCoordinator.ensurePrimaryWindow("tray-show-current-window"),
+      executeDesktopCommand: executeDesktopCommandForApp,
+      quitApp: () => {
+        markExplicitQuit("tray-quit");
+        app.quit();
+      },
+      logger,
+    }),
+  );
 
-  registerPlatformIpcHandlers({
+  // 平台 IPC（选择目录、面板内容源授权等）：即使前面的步骤失败也必须注册，所以套守卫。
+  const registerPlatformIpcHandlersGuarded = guardStartupStep(
+    logger,
+    "register-platform-ipc-handlers",
+    registerPlatformIpcHandlers,
+  );
+  registerPlatformIpcHandlersGuarded({
     fetchHelpConfig: readHelpConfig,
     logger,
     // CDP-on-guest pivot：renderer `<webview>` dom-ready 上报 guest webContentsId → attach。
@@ -1597,14 +1635,21 @@ app.whenReady().then(async () => {
     deviceMid,
   });
 
-  disposeRendererActionTraceIpc = registerRendererActionTraceIpc({
-    rollout: rendererActionTraceRollout,
-    broker: rendererActionTraceBroker,
-    env: process.env,
-    logger,
+  await runStartupStep(logger, "register-renderer-action-trace-ipc", () => {
+    disposeRendererActionTraceIpc = registerRendererActionTraceIpc({
+      rollout: rendererActionTraceRollout,
+      broker: rendererActionTraceBroker,
+      env: process.env,
+      logger,
+    });
   });
 
-  registerRemoteIpcHandlers({
+  const registerRemoteIpcHandlersGuarded = guardStartupStep(
+    logger,
+    "register-remote-ipc-handlers",
+    registerRemoteIpcHandlers,
+  );
+  registerRemoteIpcHandlersGuarded({
     logger,
     appTelemetryRuntime,
     onOAuthCallbackHandledSideEffect: () => {
@@ -1633,7 +1678,7 @@ app.whenReady().then(async () => {
   });
 
   // 等待 ARMS 完成 init（含渲染进程注入监听），避免首窗 dom-ready 早于 SDK 注册导致无上报
-  await armsInitPromise;
+  await runStartupStep(logger, "arms-init", () => armsInitPromise);
 
   // ARMS init 完成后首次写入 user.name（落 device_mid）
   void armsUserIdentitySync.refresh();
@@ -1713,6 +1758,15 @@ app.whenReady().then(async () => {
       resolveApplicationWindow: () => getApplicationWindowsExcludingCuaIndicator()[0] ?? null,
     });
   }
+  logger.info("[startup] whenReady chain completed");
+});
+// 兜底：没被启动步骤执行器包住的步骤抛错时，留下明确的启动失败标记，
+// 而不是只在进程级 unhandledRejection 里出现一条没有上下文的记录。
+whenReadyStartup.catch((error: unknown) => {
+  logger.error("[startup] whenReady chain aborted", {
+    error: error instanceof Error ? error.message : String(error),
+    stack: error instanceof Error ? error.stack : undefined,
+  });
 });
 
 app.on("browser-window-created", (_, win) => {

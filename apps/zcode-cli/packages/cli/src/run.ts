@@ -56,10 +56,8 @@ const pluginsCommandFlags = (
   values: ReturnType<typeof parseGlobalArgs>["values"],
 ): PluginsCommandFlags => ({
   ...(values.all === true ? { all: true } : {}),
-  ...(values.available === true ? { available: true } : {}),
   ...(values["keep-data"] === true ? { keepData: true } : {}),
   ...(typeof values.scope === "string" ? { scope: values.scope } : {}),
-  ...(Array.isArray(values.sparse) ? { sparse: values.sparse as string[] } : {}),
 });
 
 const commandName = (positionals: string[]): string => positionals[0] ?? "tui";

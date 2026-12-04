@@ -1,5 +1,6 @@
 /* eslint-disable max-lines */
 import { access, lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   createAgentStateId,
@@ -422,7 +423,10 @@ async function readEnabledPluginRecords(
   pluginStorageRoot: string,
   config: PluginConfigSummary,
 ): Promise<InstalledPluginRecord[]> {
-  const installed = await readInstalledPluginRecords(pluginStorageRoot);
+  // 市场订阅已下线：安装记录只认官方市场（个人市场残留彻底忽略）；扩展插件候选随后单独补充。
+  const installed = (await readInstalledPluginRecords(pluginStorageRoot)).filter((record) =>
+    record.id.endsWith(`@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID}`),
+  );
   const records = installed.filter(
     (record) =>
       config.enabledPlugins[record.id] === true &&
@@ -445,6 +449,25 @@ async function readEnabledPluginRecords(
       seenIds.add(id);
       break;
     }
+  }
+  // 扩展插件（`<name>@extension`）：目录放置即安装，缺省停用，只补显式启用的。
+  const extensionsRoot = join(pluginStorageRoot, "extensions");
+  let extensionEntries: Dirent[];
+  try {
+    extensionEntries = await readdir(extensionsRoot, { withFileTypes: true });
+  } catch {
+    extensionEntries = [];
+  }
+  for (const entry of extensionEntries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+    const rootPath = join(extensionsRoot, entry.name);
+    const manifest = await readPluginManifest(rootPath);
+    const name = typeof manifest?.name === "string" ? manifest.name.trim() : "";
+    if (!name) continue;
+    const id = `${name}@extension`;
+    if (seenIds.has(id) || config.enabledPlugins[id] !== true) continue;
+    records.push({ id, installPath: rootPath, name, scope: "user" });
+    seenIds.add(id);
   }
   return records;
 }
