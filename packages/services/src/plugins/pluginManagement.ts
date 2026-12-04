@@ -15,6 +15,9 @@ import type {
   ZCodePluginsInstallResult,
   ZCodePluginsListResult,
   ZCodePluginsOverviewResult,
+  ZCodePluginsPanelAssetGetResult,
+  ZCodePluginsPanelDataGetResult,
+  ZCodePluginsPanelDataSetResult,
   ZCodePluginsReferenceCatalogResult,
   ZCodePluginsRestoreBuiltinResult,
   ZCodePluginsSetEnabledResult,
@@ -39,6 +42,21 @@ import type {
 
 export interface IPluginManagementService {
   listPlugins(params: ZCodeAgentPluginViewParams): Promise<ZCodePluginsListResult>;
+  /** 区块 3：扩展面板 Web 端内容源（桌面走 zcode-ext-panel:// 授权协议，spec U3-3）。 */
+  getPluginPanelAsset(
+    params: ZCodeAgentPluginViewParams & { pluginId: string; path: string },
+  ): Promise<ZCodePluginsPanelAssetGetResult>;
+  /** 区块 3：扩展面板唯一持久化（插件 dataPath 下 ui-panel.json，spec U3-11）。 */
+  getPluginPanelData(
+    params: ZCodeAgentPluginViewParams & { pluginId: string; key: string },
+  ): Promise<ZCodePluginsPanelDataGetResult>;
+  setPluginPanelData(
+    params: ZCodeAgentPluginViewParams & {
+      pluginId: string;
+      key: string;
+      value: unknown;
+    },
+  ): Promise<ZCodePluginsPanelDataSetResult>;
   /**
    * Plugin 对话引用 catalog：
    * 带 sessionId → session-owned 冻结 catalog；不带 → workspace 当前 catalog。

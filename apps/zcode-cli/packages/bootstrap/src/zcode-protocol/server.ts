@@ -55,12 +55,15 @@ import {
 import {
   configurePlugin,
   describePlugin,
+  getPluginPanelAsset,
+  getPluginPanelData,
   getPluginsOverview,
   installPlugin,
   listPlugins,
   resetPluginConfig,
   restoreBuiltinPlugin,
   setPluginEnabled,
+  setPluginPanelData,
   uninstallPlugin,
   validatePlugin,
 } from "./plugins.js";
@@ -645,6 +648,13 @@ export class ZCodeProtocolAgentServer {
         return await listMcpServers(this.context, request.params);
       case zcodeProtocolMethods.pluginsList:
         return await listPlugins(this.context, request.params);
+      // 区块 3：扩展面板沙箱内容源与面板数据（spec U3-3 / U3-11）。
+      case zcodeProtocolMethods.pluginsPanelAssetGet:
+        return await getPluginPanelAsset(this.context, request.params);
+      case zcodeProtocolMethods.pluginsPanelDataGet:
+        return await getPluginPanelData(this.context, request.params);
+      case zcodeProtocolMethods.pluginsPanelDataSet:
+        return await setPluginPanelData(this.context, request.params);
       case zcodeProtocolMethods.pluginsReferenceCatalogWithCategory:
         return await getPluginReferenceCatalog(this.context, request.params, true);
       case zcodeProtocolMethods.pluginsReferenceCatalog:

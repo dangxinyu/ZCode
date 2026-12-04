@@ -28,6 +28,7 @@ import { GitPane } from "@/GitPane.js";
 import { TreemappingPane } from "@/TreemappingPane.js";
 import { WhiteboardPane } from "@/WhiteboardPane.js";
 import { ModelTrajectoryPane } from "@/ModelTrajectoryPane.js";
+import { ExtensionPanelContainer } from "@/extensionPanels/ExtensionPanelContainer.js";
 import { DeveloperToolsPane } from "@/DeveloperToolsPane.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
@@ -133,7 +134,10 @@ function SuspendedBrowserSidePaneContent({
     // info 级打点：挂起换壳会先卸载 <webview>，若卸载瞬间
     // CDP 仍 attached 即打开主进程 UAF 窗口；这条日志把换壳时刻与 UnifiedBrowserView 的
     // 卸载打点对齐，用于归因 guest destroyed 的销毁者。
-    logger.info("[browser-use] tab 换挂起壳，suspend ready ack", { generation, tabId });
+    logger.info("[browser-use] tab 换挂起壳，suspend ready ack", {
+      generation,
+      tabId,
+    });
     void platform.browserViewSuspendReady?.({ tabId, generation }).catch((error) => {
       logger.debug("[browser-use] suspend ready ack 失败", {
         error: error instanceof Error ? error.message : String(error),
@@ -420,7 +424,7 @@ export function AnimatedSidePanePanel({
       getVisibleSidePaneTabs(tabs, {
         workspaceKey,
         ownerTaskId: sidePaneOwnerId,
-      // 会话信息块已移除（用户反馈 2026-11-27）；过滤掉历史持久化的 session-info tab。
+        // 会话信息块已移除（用户反馈 2026-11-27）；过滤掉历史持久化的 session-info tab。
       }).filter((tab) => tab.type !== "session-info"),
     [sidePaneOwnerId, tabs, workspaceKey],
   );
@@ -897,10 +901,18 @@ export function AnimatedSidePanePanel({
         }),
         planTitle: intl.formatMessage({ id: "planTool.panel.planTab" }),
         workflowRunTitle: intl.formatMessage({ id: "sidePane.workflowRun" }),
-        workflowDirectoryTitle: intl.formatMessage({ id: "sidePane.workflowDirectory" }),
-        workflowActorTitle: intl.formatMessage({ id: "sidePane.workflowActor" }),
-        workflowScriptTitle: intl.formatMessage({ id: "sidePane.workflowScript" }),
-        workflowArtifactTitle: intl.formatMessage({ id: "sidePane.workflowArtifact" }),
+        workflowDirectoryTitle: intl.formatMessage({
+          id: "sidePane.workflowDirectory",
+        }),
+        workflowActorTitle: intl.formatMessage({
+          id: "sidePane.workflowActor",
+        }),
+        workflowScriptTitle: intl.formatMessage({
+          id: "sidePane.workflowScript",
+        }),
+        workflowArtifactTitle: intl.formatMessage({
+          id: "sidePane.workflowArtifact",
+        }),
       }}
       onActivateTab={onActivateTab}
       onCloseTab={onCloseTab}
@@ -1063,250 +1075,273 @@ export function AnimatedSidePanePanel({
                   {tabs
                     .filter((tab) => tab.type !== "session-info")
                     .map((tab) => {
-                    if (
-                      (tab.type === "browser" || tab.type === "browser-use") &&
-                      !shouldMountBrowserTabGuest(tab)
-                    ) {
-                      return <SuspendedBrowserSidePaneContent key={tab.id} tab={tab} />;
-                    }
-                    if (tab.type === "browser-use") {
-                      return (
-                        <BrowserUseSidePaneContent
-                          key={tab.id}
-                          tab={tab}
-                          isPanelVisible={isVisible}
-                          isSelected={tab.id === visibleActiveTabId}
-                          isCurrentTask={tab.sessionId === sidePaneOwnerId}
-                          screenshotSurfaceRequest={
-                            screenshotSurfaceTab?.id === tab.id ? screenshotSurfaceRequest : null
-                          }
-                          // restoring guest 的完整 history 由 main 在 did-attach 后写入；
-                          // renderer 同时消费 initialUrl 会抢先提交导航，使 Chromium 拒绝 restore。
-                          initialUrl={
-                            tab.residency === "restoring" ? undefined : browserRestoreUrls[tab.id]
-                          }
-                          workspacePath={workspaceAbsPath}
-                          workspaceIdentity={workspaceIdentity}
-                          residencyGeneration={tab.residencyGeneration}
-                          onUrlChange={(url) => onBrowserUrlChange(tab.id, url)}
-                          onPageMetadataChange={(metadata) =>
-                            onBrowserPageMetadataChange(tab.id, metadata)
-                          }
-                        />
-                      );
-                    }
-                    return (
-                      <TabsContent
-                        key={tab.id}
-                        value={tab.id}
-                        forceMount
-                        className="relative z-10 h-full min-h-0 bg-background data-[state=inactive]:hidden"
-                      >
-                        {tab.type === "bash-output" ? (
-                          <BackgroundBashOutputSidePane
+                      if (
+                        (tab.type === "browser" || tab.type === "browser-use") &&
+                        !shouldMountBrowserTabGuest(tab)
+                      ) {
+                        return <SuspendedBrowserSidePaneContent key={tab.id} tab={tab} />;
+                      }
+                      if (tab.type === "browser-use") {
+                        return (
+                          <BrowserUseSidePaneContent
+                            key={tab.id}
                             tab={tab}
-                            visible={isVisible && tab.id === visibleActiveTabId}
-                            onOpenCodeViewer={onOpenCodeViewer}
-                          />
-                        ) : tab.type === "subagent-session" ? (
-                          <SubagentSessionSidePane
-                            tab={tab}
-                            focused={isVisible && tab.id === visibleActiveTabId}
-                            onOpenBrowserUrl={onOpenBrowserUrl}
-                            onOpenCodeViewer={onOpenCodeViewer}
-                            onOpenFileLink={onOpenFileLink}
-                            onOpenSubagentSession={onOpenSubagentSession}
-                            onOpenBackgroundBash={onOpenBackgroundBash}
-                          />
-                        ) : tab.type === "subagent-directory" ? (
-                          <SubagentDirectorySidePane
-                            tab={tab}
-                            onOpenSubagentSession={onOpenSubagentSession}
-                          />
-                        ) : tab.type === "selection-side-chat" ? (
-                          <SelectionSideChatPane
-                            tab={tab}
-                            focused={isVisible && tab.id === visibleActiveTabId}
-                            onOpenBrowserUrl={onOpenBrowserUrl}
-                            onOpenCodeViewer={onOpenCodeViewer}
-                            onOpenFileLink={onOpenFileLink}
-                            onUnavailable={onCloseTab}
-                          />
-                        ) : tab.type === "plan-detail" ? (
-                          <PlanDetailSidePane
-                            tab={tab}
-                            onOpenBrowserUrl={onOpenBrowserUrl}
-                            onOpenCodeViewer={onOpenCodeViewer}
-                            onOpenFileLink={onOpenFileLink}
-                          />
-                        ) : tab.type === "workflow-run" ? (
-                          <WorkflowRunSidePane
-                            tab={tab}
-                            {...(onOpenWorkflowActorSession === undefined
-                              ? {}
-                              : { onOpenWorkflowActorSession })}
-                            {...(onOpenWorkflowArtifact === undefined
-                              ? {}
-                              : { onOpenWorkflowArtifact })}
-                            {...(onOpenWorkflowRun === undefined ? {} : { onOpenWorkflowRun })}
-                            {...(onOpenWorkflowWorkspace === undefined
-                              ? {}
-                              : { onOpenWorkflowWorkspace })}
-                          />
-                        ) : tab.type === "workflow-directory" ? (
-                          // 类型分支必须先收窄，回调缺席在**分支内部**处理：把
-                          // `&& onOpenWorkflowRun` 写进条件会让这个 tab 类型继续留在后面
-                          // 那些分支的联合里（browser 分支于是拿它去读 residency）。
-                          onOpenWorkflowRun ? (
-                            <WorkflowRunDirectorySidePane
-                              tab={tab}
-                              onOpenWorkflowRun={onOpenWorkflowRun}
-                            />
-                          ) : null
-                        ) : tab.type === "workflow-actor-session" ? (
-                          <WorkflowActorSessionSidePane
-                            tab={tab}
-                            focused={isVisible && tab.id === visibleActiveTabId}
-                            onOpenBrowserUrl={onOpenBrowserUrl}
-                            onOpenCodeViewer={onOpenCodeViewer}
-                            onOpenFileLink={onOpenFileLink}
-                          />
-                        ) : tab.type === "workflow-workspace" ? (
-                          <WorkflowWorkspaceSidePane
-                            tab={tab}
-                            focused={isVisible && tab.id === visibleActiveTabId}
-                            onOpenCodeViewer={onOpenCodeViewer}
-                          />
-                        ) : tab.type === "workflow-artifact" ? (
-                          // 「在工作区显示」复用 Git 面板那条文件树 reveal（同一个宿主回调），
-                          // 不新造第二条定位路径。
-                          <WorkflowArtifactSidePane
-                            tab={tab}
-                            onOpenBrowserUrl={onOpenBrowserUrl}
-                            {...(onRevealGitFileInTree === undefined
-                              ? {}
-                              : { onRevealFileInTree: onRevealGitFileInTree })}
-                          />
-                        ) : tab.type === "code-viewer" ? (
-                          <PreviewPane
-                            markdownSelectionTarget={{ sessionId: activeTaskId, workspaceKey }}
-                            source={tab.source}
-                            onClose={onCloseCodeViewer}
-                            workspacePath={workspaceAbsPath}
-                            onOpenBrowserUrl={onOpenBrowserUrl}
-                            onOpenCodeViewer={onOpenCodeViewer}
-                            // inactive/窄条/resize 中的 code preview 不应继续让
-                            // @pierre/diffs 的千行 Shadow DOM 参与布局；这里只裁剪 body，保留 tab/source/file state。
-                            renderHeavyContent={shouldRenderPreviewPaneHeavyContent({
-                              isActiveTab: tab.id === visibleActiveTabId,
-                              // video/audio 原生全屏会触发 resize，resize settling
-                              // 期间必须保持当前媒体节点挂载，否则浏览器会立即退出全屏。
-                              isMediaPreview:
-                                tab.source.type === "media" ||
-                                (tab.source.type === "file" &&
-                                  inferMediaPreview(tab.source.path) !== null),
-                              isResizeSettling: isWindowResizeSettling,
-                              isSidePaneVisible: isVisible,
-                              visibleInlineSizePx: sidePaneVisibleInlineSizePx,
-                            })}
-                          />
-                        ) : tab.type === "git" ? (
-                          <GitPane
-                            workspacePath={workspaceAbsPath}
-                            workspaceIdentity={workspaceIdentity}
-                            workspaceRemoteSessionId={workspaceRemoteSessionId}
-                            gitState={gitState}
-                            isDesktop={isDesktop}
-                            selectedSourceId={activeGitSourceId}
-                            fileChangeFindActiveIndex={fileChangeFindActiveIndex}
-                            fileChangeFindNavigationRequestId={fileChangeFindNavigationRequestId}
-                            fileChangeFindQuery={fileChangeFindQuery}
-                            onFileChangeFindMatchCountChange={onFileChangeFindMatchCountChange}
-                            onSelectSource={onSelectGitSource}
-                            onClose={onCloseGit}
-                            onRefresh={onRefreshGit}
-                            onRevealFileInTree={onRevealGitFileInTree}
-                          />
-                        ) : tab.type === "treemapping" ? (
-                          <TreemappingPane
-                            activeTaskId={activeTaskId}
-                            workspacePath={workspaceAbsPath}
-                            workspaceIdentity={workspaceIdentity}
-                            source={tab.source ?? { kind: "current" }}
-                          />
-                        ) : tab.type === "whiteboard" ? (
-                          <WhiteboardPane
-                            workspacePath={workspaceAbsPath}
-                            workspaceIdentity={workspaceIdentity}
-                            boardId={tab.boardId}
-                          />
-                        ) : tab.type === "model-trajectory" ? (
-                          <ModelTrajectoryPane
-                            taskId={tab.taskId}
-                            title={tab.title}
-                            workspacePath={workspaceAbsPath}
-                            workspaceIdentity={workspaceIdentity}
-                            onClose={() => onCloseTab(tab.id)}
-                          />
-                        ) : tab.type === "developer-tools" ? (
-                          <ServiceProvider services={services}>
-                            <DeveloperToolsPane
-                              workspacePath={workspaceAbsPath}
-                              workspaceIdentity={workspaceIdentity}
-                              taskId={activeTaskId}
-                              enabled={isVisible && tab.id === visibleActiveTabId}
-                            />
-                          </ServiceProvider>
-                        ) : tab.type === "terminal" ? (
-                          <SidePaneTerminalPane
-                            services={services}
-                            sessionId={tab.id}
-                            workspaceKey={workspaceKey}
-                            cwd={tab.cwd ?? workspaceAbsPath}
-                            isVisible={isVisible && tab.id === visibleActiveTabId}
-                            isWindowsDesktop={isWindowsDesktop}
-                            onOpenBrowserUrl={onOpenBrowserUrl}
-                          />
-                        ) : (
-                          <HumanBrowserView
-                            browserKey={tab.id}
-                            agentOpened={tab.agentOpened}
-                            deferEmptyGuest
-                            isResidencyRestore={tab.residency === "restoring"}
-                            isVisible={isVisible && isBrowserOpen && tab.id === visibleActiveTabId}
+                            isPanelVisible={isVisible}
                             isSelected={tab.id === visibleActiveTabId}
-                            isCurrentTask={tab.ownerTaskId === sidePaneOwnerId}
-                            // restoring 只挂载不会提交 document 的 bootstrap URL，
-                            // 由 main 独占 pageState/URL 恢复事务。
-                            initialUrl={
-                              tab.residency === "restoring"
-                                ? undefined
-                                : (browserRestoreUrls[tab.id] ?? tab.initialUrl)
+                            isCurrentTask={tab.sessionId === sidePaneOwnerId}
+                            screenshotSurfaceRequest={
+                              screenshotSurfaceTab?.id === tab.id ? screenshotSurfaceRequest : null
                             }
-                            faviconUrl={tab.faviconUrl}
+                            // restoring guest 的完整 history 由 main 在 did-attach 后写入；
+                            // renderer 同时消费 initialUrl 会抢先提交导航，使 Chromium 拒绝 restore。
+                            initialUrl={
+                              tab.residency === "restoring" ? undefined : browserRestoreUrls[tab.id]
+                            }
                             workspacePath={workspaceAbsPath}
                             workspaceIdentity={workspaceIdentity}
-                            remoteSessionId={tab.remoteSessionId ?? workspaceRemoteSessionId}
                             residencyGeneration={tab.residencyGeneration}
-                            sessionId={tab.ownerTaskId ?? "unscoped"}
                             onUrlChange={(url) => onBrowserUrlChange(tab.id, url)}
                             onPageMetadataChange={(metadata) =>
                               onBrowserPageMetadataChange(tab.id, metadata)
                             }
-                            navigationRequest={
-                              browserNavigationRequest?.targetTabId === tab.id
-                                ? {
-                                    id: browserNavigationRequest.id,
-                                    url: browserNavigationRequest.url,
-                                  }
-                                : null
-                            }
-                            onNavigationRequestHandled={onBrowserNavigationRequestHandled}
                           />
-                        )}
-                      </TabsContent>
-                    );
-                  })}
+                        );
+                      }
+                      return (
+                        <TabsContent
+                          key={tab.id}
+                          value={tab.id}
+                          forceMount
+                          className="relative z-10 h-full min-h-0 bg-background data-[state=inactive]:hidden"
+                        >
+                          {tab.type === "bash-output" ? (
+                            <BackgroundBashOutputSidePane
+                              tab={tab}
+                              visible={isVisible && tab.id === visibleActiveTabId}
+                              onOpenCodeViewer={onOpenCodeViewer}
+                            />
+                          ) : tab.type === "subagent-session" ? (
+                            <SubagentSessionSidePane
+                              tab={tab}
+                              focused={isVisible && tab.id === visibleActiveTabId}
+                              onOpenBrowserUrl={onOpenBrowserUrl}
+                              onOpenCodeViewer={onOpenCodeViewer}
+                              onOpenFileLink={onOpenFileLink}
+                              onOpenSubagentSession={onOpenSubagentSession}
+                              onOpenBackgroundBash={onOpenBackgroundBash}
+                            />
+                          ) : tab.type === "subagent-directory" ? (
+                            <SubagentDirectorySidePane
+                              tab={tab}
+                              onOpenSubagentSession={onOpenSubagentSession}
+                            />
+                          ) : tab.type === "selection-side-chat" ? (
+                            <SelectionSideChatPane
+                              tab={tab}
+                              focused={isVisible && tab.id === visibleActiveTabId}
+                              onOpenBrowserUrl={onOpenBrowserUrl}
+                              onOpenCodeViewer={onOpenCodeViewer}
+                              onOpenFileLink={onOpenFileLink}
+                              onUnavailable={onCloseTab}
+                            />
+                          ) : tab.type === "plan-detail" ? (
+                            <PlanDetailSidePane
+                              tab={tab}
+                              onOpenBrowserUrl={onOpenBrowserUrl}
+                              onOpenCodeViewer={onOpenCodeViewer}
+                              onOpenFileLink={onOpenFileLink}
+                            />
+                          ) : tab.type === "workflow-run" ? (
+                            <WorkflowRunSidePane
+                              tab={tab}
+                              {...(onOpenWorkflowActorSession === undefined
+                                ? {}
+                                : { onOpenWorkflowActorSession })}
+                              {...(onOpenWorkflowArtifact === undefined
+                                ? {}
+                                : { onOpenWorkflowArtifact })}
+                              {...(onOpenWorkflowRun === undefined ? {} : { onOpenWorkflowRun })}
+                              {...(onOpenWorkflowWorkspace === undefined
+                                ? {}
+                                : { onOpenWorkflowWorkspace })}
+                            />
+                          ) : tab.type === "workflow-directory" ? (
+                            // 类型分支必须先收窄，回调缺席在**分支内部**处理：把
+                            // `&& onOpenWorkflowRun` 写进条件会让这个 tab 类型继续留在后面
+                            // 那些分支的联合里（browser 分支于是拿它去读 residency）。
+                            onOpenWorkflowRun ? (
+                              <WorkflowRunDirectorySidePane
+                                tab={tab}
+                                onOpenWorkflowRun={onOpenWorkflowRun}
+                              />
+                            ) : null
+                          ) : tab.type === "workflow-actor-session" ? (
+                            <WorkflowActorSessionSidePane
+                              tab={tab}
+                              focused={isVisible && tab.id === visibleActiveTabId}
+                              onOpenBrowserUrl={onOpenBrowserUrl}
+                              onOpenCodeViewer={onOpenCodeViewer}
+                              onOpenFileLink={onOpenFileLink}
+                            />
+                          ) : tab.type === "workflow-workspace" ? (
+                            <WorkflowWorkspaceSidePane
+                              tab={tab}
+                              focused={isVisible && tab.id === visibleActiveTabId}
+                              onOpenCodeViewer={onOpenCodeViewer}
+                            />
+                          ) : tab.type === "workflow-artifact" ? (
+                            // 「在工作区显示」复用 Git 面板那条文件树 reveal（同一个宿主回调），
+                            // 不新造第二条定位路径。
+                            <WorkflowArtifactSidePane
+                              tab={tab}
+                              onOpenBrowserUrl={onOpenBrowserUrl}
+                              {...(onRevealGitFileInTree === undefined
+                                ? {}
+                                : {
+                                    onRevealFileInTree: onRevealGitFileInTree,
+                                  })}
+                            />
+                          ) : tab.type === "code-viewer" ? (
+                            <PreviewPane
+                              markdownSelectionTarget={{
+                                sessionId: activeTaskId,
+                                workspaceKey,
+                              }}
+                              source={tab.source}
+                              onClose={onCloseCodeViewer}
+                              workspacePath={workspaceAbsPath}
+                              onOpenBrowserUrl={onOpenBrowserUrl}
+                              onOpenCodeViewer={onOpenCodeViewer}
+                              // inactive/窄条/resize 中的 code preview 不应继续让
+                              // @pierre/diffs 的千行 Shadow DOM 参与布局；这里只裁剪 body，保留 tab/source/file state。
+                              renderHeavyContent={shouldRenderPreviewPaneHeavyContent({
+                                isActiveTab: tab.id === visibleActiveTabId,
+                                // video/audio 原生全屏会触发 resize，resize settling
+                                // 期间必须保持当前媒体节点挂载，否则浏览器会立即退出全屏。
+                                isMediaPreview:
+                                  tab.source.type === "media" ||
+                                  (tab.source.type === "file" &&
+                                    inferMediaPreview(tab.source.path) !== null),
+                                isResizeSettling: isWindowResizeSettling,
+                                isSidePaneVisible: isVisible,
+                                visibleInlineSizePx: sidePaneVisibleInlineSizePx,
+                              })}
+                            />
+                          ) : tab.type === "git" ? (
+                            <GitPane
+                              workspacePath={workspaceAbsPath}
+                              workspaceIdentity={workspaceIdentity}
+                              workspaceRemoteSessionId={workspaceRemoteSessionId}
+                              gitState={gitState}
+                              isDesktop={isDesktop}
+                              selectedSourceId={activeGitSourceId}
+                              fileChangeFindActiveIndex={fileChangeFindActiveIndex}
+                              fileChangeFindNavigationRequestId={fileChangeFindNavigationRequestId}
+                              fileChangeFindQuery={fileChangeFindQuery}
+                              onFileChangeFindMatchCountChange={onFileChangeFindMatchCountChange}
+                              onSelectSource={onSelectGitSource}
+                              onClose={onCloseGit}
+                              onRefresh={onRefreshGit}
+                              onRevealFileInTree={onRevealGitFileInTree}
+                            />
+                          ) : tab.type === "treemapping" ? (
+                            <TreemappingPane
+                              activeTaskId={activeTaskId}
+                              workspacePath={workspaceAbsPath}
+                              workspaceIdentity={workspaceIdentity}
+                              source={tab.source ?? { kind: "current" }}
+                            />
+                          ) : tab.type === "whiteboard" ? (
+                            <WhiteboardPane
+                              workspacePath={workspaceAbsPath}
+                              workspaceIdentity={workspaceIdentity}
+                              boardId={tab.boardId}
+                            />
+                          ) : tab.type === "model-trajectory" ? (
+                            <ModelTrajectoryPane
+                              taskId={tab.taskId}
+                              title={tab.title}
+                              workspacePath={workspaceAbsPath}
+                              workspaceIdentity={workspaceIdentity}
+                              onClose={() => onCloseTab(tab.id)}
+                            />
+                          ) : tab.type === "extension-panel" ? (
+                            // 区块 3：扩展面板沙箱容器（spec U3-6）。tab 关闭即销毁 iframe；
+                            // pluginManagementService 经 services accessor 访问（无 Repo 直调）。
+                            <ExtensionPanelContainer
+                              pluginId={tab.pluginId}
+                              pluginName={tab.pluginName}
+                              panelId={tab.panelId}
+                              title={tab.title}
+                              entry={tab.entry}
+                              permissions={tab.permissions}
+                              rootPath={tab.rootPath}
+                              workspacePath={workspaceAbsPath}
+                              workspaceIdentity={workspaceIdentity}
+                              pluginService={services.pluginManagementService}
+                              onClose={() => onCloseTab(tab.id)}
+                            />
+                          ) : tab.type === "developer-tools" ? (
+                            <ServiceProvider services={services}>
+                              <DeveloperToolsPane
+                                workspacePath={workspaceAbsPath}
+                                workspaceIdentity={workspaceIdentity}
+                                taskId={activeTaskId}
+                                enabled={isVisible && tab.id === visibleActiveTabId}
+                              />
+                            </ServiceProvider>
+                          ) : tab.type === "terminal" ? (
+                            <SidePaneTerminalPane
+                              services={services}
+                              sessionId={tab.id}
+                              workspaceKey={workspaceKey}
+                              cwd={tab.cwd ?? workspaceAbsPath}
+                              isVisible={isVisible && tab.id === visibleActiveTabId}
+                              isWindowsDesktop={isWindowsDesktop}
+                              onOpenBrowserUrl={onOpenBrowserUrl}
+                            />
+                          ) : (
+                            <HumanBrowserView
+                              browserKey={tab.id}
+                              agentOpened={tab.agentOpened}
+                              deferEmptyGuest
+                              isResidencyRestore={tab.residency === "restoring"}
+                              isVisible={
+                                isVisible && isBrowserOpen && tab.id === visibleActiveTabId
+                              }
+                              isSelected={tab.id === visibleActiveTabId}
+                              isCurrentTask={tab.ownerTaskId === sidePaneOwnerId}
+                              // restoring 只挂载不会提交 document 的 bootstrap URL，
+                              // 由 main 独占 pageState/URL 恢复事务。
+                              initialUrl={
+                                tab.residency === "restoring"
+                                  ? undefined
+                                  : (browserRestoreUrls[tab.id] ?? tab.initialUrl)
+                              }
+                              faviconUrl={tab.faviconUrl}
+                              workspacePath={workspaceAbsPath}
+                              workspaceIdentity={workspaceIdentity}
+                              remoteSessionId={tab.remoteSessionId ?? workspaceRemoteSessionId}
+                              residencyGeneration={tab.residencyGeneration}
+                              sessionId={tab.ownerTaskId ?? "unscoped"}
+                              onUrlChange={(url) => onBrowserUrlChange(tab.id, url)}
+                              onPageMetadataChange={(metadata) =>
+                                onBrowserPageMetadataChange(tab.id, metadata)
+                              }
+                              navigationRequest={
+                                browserNavigationRequest?.targetTabId === tab.id
+                                  ? {
+                                      id: browserNavigationRequest.id,
+                                      url: browserNavigationRequest.url,
+                                    }
+                                  : null
+                              }
+                              onNavigationRequestHandled={onBrowserNavigationRequestHandled}
+                            />
+                          )}
+                        </TabsContent>
+                      );
+                    })}
                 </div>
               </Tabs>
             </div>

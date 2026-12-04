@@ -190,7 +190,11 @@ export type BrowserGuestAttachRejectReason =
 /** Renderer 上报 guest 后 main 返回的绑定结果；拒绝不能再被伪装成无返回的 ready timeout。 */
 export type BrowserGuestAttachResult =
   | { ok: true; guestGeneration: number }
-  | { ok: false; reason: BrowserGuestAttachRejectReason; recoveryRequested: boolean };
+  | {
+      ok: false;
+      reason: BrowserGuestAttachRejectReason;
+      recoveryRequested: boolean;
+    };
 
 /** 已安装的编辑器/终端信息 */
 export interface EditorInfo {
@@ -514,6 +518,12 @@ export interface IPlatformService {
 
   /** 打开系统目录选择框，返回选中路径或 null */
   selectDirectory(): Promise<string | null>;
+
+  /**
+   * 登记扩展面板内容源授权（zcode-ext-panel:// registry，TTL 30min；区块 3 spec U3-3）。
+   * 仅 Desktop 实现；Web 端面板资产走 plugins/panelAsset/get RPC，不实现本方法。
+   */
+  authorizeExtensionPanelSource?(pluginName: string, rootPath: string): Promise<boolean>;
 
   /** 打开系统文件选择框，返回选中文件路径或 null */
   selectFile(): Promise<string | null>;

@@ -157,6 +157,8 @@ export type ServiceChannelName = (typeof ServiceChannels)[keyof typeof ServiceCh
 export const PlatformChannels = {
   /** 打开系统目录选择框 */
   SelectDirectory: "zcode:select-directory",
+  /** Renderer → Main：登记扩展面板内容源授权（zcode-ext-panel://，区块 3 spec U3-3） */
+  AuthorizeExtensionPanelSource: "zcode:authorize-extension-panel-source",
   /** 打开系统文件选择框 */
   SelectFile: "zcode:select-file",
   /** 打开系统多文件选择框 */
@@ -627,6 +629,10 @@ export interface PlatformChannelMap {
   [PlatformChannels.SelectDirectory]: {
     request: void;
     response: string | null;
+  };
+  [PlatformChannels.AuthorizeExtensionPanelSource]: {
+    request: { pluginName: string; rootPath: string };
+    response: boolean;
   };
   [PlatformChannels.SelectFile]: {
     request: void;

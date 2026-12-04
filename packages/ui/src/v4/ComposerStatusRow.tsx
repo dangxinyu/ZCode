@@ -45,7 +45,7 @@ export function ComposerStatusRow({ children }: { children: ReactNode }) {
       const next = sizes
         .filter(
           (item) =>
-            ["todo", "git", "activity", "knowledge"].includes(item.id) &&
+            ["extension", "todo", "git", "activity", "knowledge"].includes(item.id) &&
             (total > element.clientWidth + 0.5 || item.full > item.max + 0.5),
         )
         .map((item) => item.id);

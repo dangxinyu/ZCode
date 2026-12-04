@@ -24,6 +24,9 @@ import type {
   ZCodeProcessChildProcess,
   ZCodeMcpListResult,
   ZCodePluginsListResult,
+  ZCodePluginsPanelAssetGetResult,
+  ZCodePluginsPanelDataGetResult,
+  ZCodePluginsPanelDataSetResult,
   ZCodePluginsOverviewResult,
   ZCodePluginsReferenceCatalogResult,
   ZCodeSkillsReferenceCatalogResult,
@@ -625,6 +628,21 @@ export interface IZCodeAgentService {
   ): Promise<ZCodeWorkspaceHookTrustGrantResult>;
   listMcpServerStatuses(params: ZCodeAgentListMcpServerStatusesParams): Promise<ZCodeMcpListResult>;
   listPlugins(params: ZCodeAgentPluginViewParams): Promise<ZCodePluginsListResult>;
+  /** 区块 3：扩展面板 Web 端内容源（桌面走 zcode-ext-panel:// 授权协议，spec U3-3）。 */
+  getPluginPanelAsset(
+    params: ZCodeAgentPluginViewParams & { pluginId: string; path: string },
+  ): Promise<ZCodePluginsPanelAssetGetResult>;
+  /** 区块 3：扩展面板唯一持久化（插件 dataPath 下 ui-panel.json，spec U3-11）。 */
+  getPluginPanelData(
+    params: ZCodeAgentPluginViewParams & { pluginId: string; key: string },
+  ): Promise<ZCodePluginsPanelDataGetResult>;
+  setPluginPanelData(
+    params: ZCodeAgentPluginViewParams & {
+      pluginId: string;
+      key: string;
+      value: unknown;
+    },
+  ): Promise<ZCodePluginsPanelDataSetResult>;
   /**
    * Plugin 对话引用 catalog：session-scoped 只读投影。
    * 走 workspace 级 agent client（session 记录只存在于该进程），不走独立插件管理进程。
@@ -706,7 +724,9 @@ export interface IZCodeAgentService {
   compactSession(params: ZCodeAgentCompactParams): Promise<ZCodeSessionCompactResult>;
   goalSession(params: ZCodeAgentGoalParams): Promise<ZCodeSessionGoalResult>;
   closeSession(
-    params: ZCodeAgentSessionTarget & { expectedPersistence?: "deferred" | "immediate" },
+    params: ZCodeAgentSessionTarget & {
+      expectedPersistence?: "deferred" | "immediate";
+    },
   ): Promise<boolean>;
   setModel(params: ZCodeAgentSetModelParams): Promise<ZCodeSessionStateSnapshot>;
   setThoughtLevel(params: ZCodeAgentSetThoughtLevelParams): Promise<ZCodeSessionStateSnapshot>;

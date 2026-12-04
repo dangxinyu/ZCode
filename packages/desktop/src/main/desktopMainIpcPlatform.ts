@@ -21,6 +21,7 @@ import {
   type WindowControlsOverlayReadyPayload,
 } from "@zcode/shared";
 import { getInstalledEditors } from "./editors.js";
+import { extensionPanelSourceRegistry } from "./desktopExtensionPanelProtocol.js";
 import { getApplicationIcon } from "./applicationIcons.js";
 import { exportLogs } from "./exportLogs.js";
 import { resolveCommunityUrl } from "./desktopCommandHandlers.js";
@@ -101,6 +102,15 @@ export function registerPlatformIpcHandlers(options: {
       return null;
     }
     return result.filePaths[0];
+  });
+
+  // 区块 3：登记扩展面板内容源授权（zcode-ext-panel:// registry，TTL 30min，spec U3-3）。
+  // 宿主 renderer 只在确认插件已发现、extension 来源且启用后调用（资格裁决在 bootstrap
+  // resolvePanelRuntimePlugin）；main 只做 realpath 规范化与 TTL 登记。
+  ipcMain.handle(PlatformChannels.AuthorizeExtensionPanelSource, async (_event, payload) => {
+    const pluginName = typeof payload?.pluginName === "string" ? payload.pluginName : "";
+    const rootPath = typeof payload?.rootPath === "string" ? payload.rootPath : "";
+    return await extensionPanelSourceRegistry.authorize(pluginName, rootPath);
   });
 
   ipcMain.handle(PlatformChannels.SelectFile, async () => {
@@ -301,7 +311,9 @@ export function registerPlatformIpcHandlers(options: {
       return;
     }
     (
-      options.logger as unknown as { fromRenderer(level: string, args: unknown[]): void }
+      options.logger as unknown as {
+        fromRenderer(level: string, args: unknown[]): void;
+      }
     ).fromRenderer?.(result.data.level, result.data.args);
   });
 
@@ -360,8 +372,14 @@ export function registerPlatformIpcHandlers(options: {
   });
   ipcMain.handle(
     PlatformChannels.OpenInEditor,
-    (_event, payload: { editorId: string; path: string; options?: OpenInEditorOptions }) =>
-      openInEditor(payload.editorId, payload.path, payload.options),
+    (
+      _event,
+      payload: {
+        editorId: string;
+        path: string;
+        options?: OpenInEditorOptions;
+      },
+    ) => openInEditor(payload.editorId, payload.path, payload.options),
   );
 
   ipcMain.handle(PlatformChannels.ExecuteDesktopCommand, async (event, command: string) => {

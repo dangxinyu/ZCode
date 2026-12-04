@@ -25,6 +25,11 @@ import {
   installLocalMediaPreviewProtocol,
   registerLocalMediaPreviewScheme,
 } from "./localMediaPreviewProtocol.js";
+import {
+  extensionPanelSourceRegistry,
+  installExtensionPanelProtocol,
+  registerExtensionPanelScheme,
+} from "./desktopExtensionPanelProtocol.js";
 import { createDesktopBrowserScreenshotSurfaceCoordinator } from "./browserView/browserScreenshotSurfaceCoordinatorWiring.js";
 import { EMBEDDED_BROWSER_PARTITION } from "./browserDataManager.js";
 import { EmbeddedBrowserJavaScriptDialogController } from "./embeddedBrowserJavaScriptDialog.js";
@@ -223,6 +228,7 @@ import { snapshotWindowsPackagedResources } from "./windowsInstallResourceLocks.
 import { mainMemoryDiagnosticsRegistry } from "./mainMemoryDiagnostics.js";
 
 registerLocalMediaPreviewScheme(protocol);
+registerExtensionPanelScheme(protocol);
 const localMediaPreviewPathRegistry = createLocalMediaPreviewPathRegistry();
 
 // e2e 由 Chromedriver 管理远程调试端口；如果这里继续固定到 9229，
@@ -936,7 +942,10 @@ async function prepareAppQuit(reason: string, kind: AppShutdownKind = "normal"):
   stopRemoteUsageArmsPeriodicSampling();
   disposeRendererActionTraceIpc?.();
   disposeRendererActionTraceIpc = undefined;
-  notifyStabilityAppExit("app_quit", logger, { exitCode: 0, exitKind: "normal" });
+  notifyStabilityAppExit("app_quit", logger, {
+    exitCode: 0,
+    exitKind: "normal",
+  });
 
   const cronSchedulerToDispose = cronScheduler;
   cronScheduler = null;
@@ -1396,6 +1405,9 @@ app.whenReady().then(async () => {
   installLocalMediaPreviewProtocol(session.defaultSession.protocol, {
     isPathAuthorized: localMediaPreviewPathRegistry.isAuthorized,
   });
+  installExtensionPanelProtocol(session.defaultSession.protocol, {
+    registry: extensionPanelSourceRegistry,
+  });
   // Electron 的 net.request 只能在 app ready 后使用；灰度请求仍是旁路预热，不阻塞首个 Host。
   void desktopContextPromptRollout?.refresh();
   installBrowserRestoreBootstrapProtocol(
@@ -1446,7 +1458,9 @@ app.whenReady().then(async () => {
     // 打包态必须与 NSIS 快捷方式使用同一 AUMID，否则 Shell 把它们当成不同应用。
     // 使用构建期产品身份，不依赖用户机器环境；开发态继续保持独立身份。
     app.setAppUserModelId(
-      resolveWindowsAppUserModelIdForFlavor(ZCODE_PRODUCT_FLAVOR, { isPackaged: app.isPackaged }),
+      resolveWindowsAppUserModelIdForFlavor(ZCODE_PRODUCT_FLAVOR, {
+        isPackaged: app.isPackaged,
+      }),
     );
   }
 

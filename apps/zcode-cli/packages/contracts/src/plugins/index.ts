@@ -3,6 +3,12 @@ import type { HookEventName, HookMatcherConfig } from "../hooks/index.js";
 import type { McpServerConfig } from "../interfaces/mcp.port.js";
 import type { SkillRoot } from "../skills/index.js";
 import type { ExecutionContext, TraceContext } from "../tracing/tracer.js";
+// 区块 3：挂载点 id 真源在 shared（UI 只能依赖 shared；contracts → shared 为既有依赖方向）。
+import type {
+  ExtensionPanelLayout,
+  ExtensionPanelMountPointId,
+  ExtensionPanelScope,
+} from "@zcode/shared";
 
 export const ZCODE_OFFICIAL_PLUGIN_MARKETPLACE = "zcode-plugins-official";
 export const ZCODE_INLINE_PLUGIN_MARKETPLACE = "inline";
@@ -198,8 +204,17 @@ export interface PluginUiPanelDeclaration {
   titleI18n?: Record<string, string>;
   /** 插件根内相对路径，区块 3 约定为 HTML 文档。 */
   entry: string;
-  /** 面板挂载位置；区块 3 可扩枚举。 */
-  location: "side-pane" | "settings-section";
+  /** 面板挂载位置：挂载点注册表 id（shared EXTENSION_PANEL_MOUNT_POINTS；区块 3 治理 U3-4）。 */
+  location: ExtensionPanelMountPointId;
+  /** 展示范围（词表 EXTENSION_PANEL_SCOPES）：always（缺省）/ session / draft。 */
+  scope?: ExtensionPanelScope;
+  /** 排布（词表 EXTENSION_PANEL_LAYOUTS）：stack 可并排（缺省）/ exclusive 必须独占该槽位。 */
+  layout?: ExtensionPanelLayout;
+  /**
+   * 图标入口槽位（sidebar-item / header-action）的宿主内置图标 id（shared
+   * EXTENSION_PANEL_ICONS）；只校验格式，词表外 id 由 UI 投影回退，不拒载面板。
+   */
+  icon?: string;
   /** 词表由区块 3 的 spec 定义，区块 1 只约束格式。 */
   permissions?: string[];
 }
@@ -207,6 +222,8 @@ export interface PluginUiPanelDeclaration {
 export interface PluginUiDeclaration {
   /** 至少 1 项。 */
   panels: PluginUiPanelDeclaration[];
+  /** 插件 logo（插件根内的图片相对路径）：Dock 图标位与设置页展示。 */
+  logo?: string;
 }
 
 export interface PluginManifest {
@@ -256,6 +273,11 @@ export interface PluginMetadata {
    * 进程内工具的信任裁决在 loader（source === "extension" && enabled）。
    */
   tools?: PluginToolsDeclaration;
+  /**
+   * 区块 3 校验写回后的 `ui` 声明段投影；仅描述。沙箱挂载与桥能力裁决在 UI 宿主
+   * （权限词表校验 / 交集下发，spec U3-14），此处不构成运行时资格。
+   */
+  ui?: PluginUiDeclaration;
   authorUrl?: string;
   commandRootCount: number;
   /**

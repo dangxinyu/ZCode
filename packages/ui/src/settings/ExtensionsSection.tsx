@@ -20,6 +20,14 @@ import { buildInstalledPluginDisplayGroups } from "@/settings/pluginManagedResou
 import { PluginUninstallConfirmDialog } from "@/settings/PluginUninstallConfirmDialog.js";
 import { usePluginUninstall } from "@/settings/usePluginUninstall.js";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
+import { ExtensionPanelContainer } from "@/extensionPanels/ExtensionPanelContainer.js";
+import { ExtensionPluginPartsSettings } from "@/settings/ExtensionPluginPartsSettings.js";
+import {
+  resolveExtensionPanelTitle,
+  toExtensionUiPermissions,
+} from "@/hooks/useExtensionPanels.js";
+import { requestOpenExtensionPanelSidePane } from "@/extensionPanels/extensionPanelRequests.js";
+import { ExternalLink } from "lucide-react";
 
 /**
  * 「扩展插件」设置分区（spec plugin-manifest-extensions.md P21 / P22）。
@@ -34,7 +42,7 @@ export function ExtensionsSection({
   workspacePath?: string | null;
   workspaceIdentity?: string;
 }) {
-  const { intl } = useZCodeIntl();
+  const { intl, locale } = useZCodeIntl();
   const targetServiceResolution = useWorkspaceServicesResolution(
     workspacePath ?? undefined,
     undefined,
@@ -269,7 +277,9 @@ export function ExtensionsSection({
                       onSelect={() => uninstall.requestUninstall(plugin.id)}
                     >
                       <Trash2 className="size-4" aria-hidden="true" />
-                      {intl.formatMessage({ id: "settings.extensions.uninstall" })}
+                      {intl.formatMessage({
+                        id: "settings.extensions.uninstall",
+                      })}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -301,6 +311,77 @@ export function ExtensionsSection({
                     );
                     return warnings.length > 0 ? <PluginWarningList warnings={warnings} /> : null;
                   })()}
+                  {/* 区块 3：界面部件（全局基线）——该插件全部界面面板的全局开关，见 ExtensionPluginPartsSettings。 */}
+                  {plugin.enabled ? (
+                    <ExtensionPluginPartsSettings
+                      pluginId={plugin.id}
+                      parts={plugin.ui?.panels ?? []}
+                    />
+                  ) : null}
+                  {/* 区块 3：settings-section 槽位——详情展开挂载、收起卸载（U3-6）；
+                      仅启用且 extension 来源的插件投影面板（useExtensionPanels 同一资格裁决）。 */}
+                  {plugin.enabled
+                    ? (plugin.ui?.panels ?? [])
+                        .filter((panel) => panel.location === "settings-section")
+                        .map((panel) => (
+                          <div
+                            key={panel.id}
+                            className="overflow-hidden rounded-xl border border-border"
+                            data-testid="extensions-panel-card"
+                          >
+                            <div className="bg-surface px-4 py-2 text-ui-caption font-medium text-foreground-subtle">
+                              {resolveExtensionPanelTitle(panel, locale)}
+                            </div>
+                            <div className="h-64">
+                              <ExtensionPanelContainer
+                                pluginId={plugin.id}
+                                pluginName={plugin.name}
+                                panelId={panel.id}
+                                title={resolveExtensionPanelTitle(panel, locale)}
+                                entry={panel.entry}
+                                permissions={toExtensionUiPermissions(panel.permissions ?? [])}
+                                rootPath={plugin.rootPath}
+                                workspacePath={workspacePath ?? ""}
+                                workspaceIdentity={workspaceIdentity}
+                                pluginService={pluginManagementService}
+                              />
+                            </div>
+                          </div>
+                        ))
+                    : null}
+                  {/* 区块 3：side-pane 面板的打开入口（经进程内事件进 useAppPanels，U3-6）。 */}
+                  {plugin.enabled
+                    ? (plugin.ui?.panels ?? [])
+                        .filter((panel) => panel.location === "side-pane")
+                        .map((panel) => (
+                          <Button
+                            key={panel.id}
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            data-testid="extensions-panel-open-side-pane"
+                            onClick={() =>
+                              requestOpenExtensionPanelSidePane({
+                                pluginId: plugin.id,
+                                pluginName: plugin.name,
+                                panelId: panel.id,
+                                title: resolveExtensionPanelTitle(panel, locale),
+                                entry: panel.entry,
+                                permissions: toExtensionUiPermissions(panel.permissions ?? []),
+                                rootPath: plugin.rootPath,
+                              })
+                            }
+                          >
+                            <ExternalLink className="size-4" aria-hidden="true" />
+                            {intl.formatMessage(
+                              { id: "extensionPanels.openSidePane" },
+                              {
+                                panel: resolveExtensionPanelTitle(panel, locale),
+                              },
+                            )}
+                          </Button>
+                        ))
+                    : null}
                   <PluginComponentGroups groups={buildInstalledPluginDisplayGroups(plugin)} />
                 </div>
               ) : null}

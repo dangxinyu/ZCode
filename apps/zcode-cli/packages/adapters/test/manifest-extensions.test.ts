@@ -135,6 +135,43 @@ test("场景 5：条目非法（坏名称、空描述、重名、坏 timeout/per
   assert.ok(parsed.diagnostics.every((diagnostic) => diagnostic.severity === "warning"));
 });
 
+test("区块 3：location 按挂载点注册表裁决（U3-4）——扩枚举的新槽位合法，未注册槽位仍拒", () => {
+  const parsed = parsePluginExtensionDeclarations({
+    manifest: {
+      ui: {
+        panels: [
+          { id: "a", title: "A", entry: "a.html", location: "sidebar-item", icon: "note" },
+          { id: "b", title: "B", entry: "b.html", location: "composer-strip" },
+          { id: "c", title: "C", entry: "c.html", location: "top-bar-strip" },
+          { id: "d", title: "D", entry: "d.html", location: "session-left-rail" },
+          { id: "e", title: "E", entry: "e.html", location: "draft-capsule" },
+          { id: "f", title: "F", entry: "f.html", location: "draft-shortcut" },
+          { id: "bad", title: "X", entry: "x.html", location: "status-bar" },
+          { id: "bad-icon", title: "Y", entry: "y.html", location: "sidebar-item", icon: "Note!" },
+        ],
+      },
+    },
+    rootPath: "/plugins/demo",
+  });
+  assert.deepEqual(
+    parsed.ui?.panels.map((panel) => panel.location),
+    [
+      "sidebar-item",
+      "composer-strip",
+      "top-bar-strip",
+      "session-left-rail",
+      "draft-capsule",
+      "draft-shortcut",
+    ],
+  );
+  assert.equal(parsed.ui?.panels[0].icon, "note");
+  assert.equal(
+    parsed.diagnostics.filter((diagnostic) => diagnostic.code === "plugin_ui_panel_declaration_invalid")
+      .length,
+    2,
+  );
+});
+
 test("场景 6：清单不含两段 → 无新诊断，字段保持缺省", () => {
   const diagnostics: Array<{ code: string }> = [];
   const manifest = { name: "demo" } as Record<string, unknown>;
@@ -289,3 +326,90 @@ function discoverRequest(
     workingDirectory: storageRoot.path,
   };
 }
+
+test("区块 3：面板 scope 展示范围词表（U3-4 scope）——合法值透传，词表外拒载该条目", () => {
+  const parsed = parsePluginExtensionDeclarations({
+    manifest: {
+      ui: {
+        panels: [
+          { id: "a", title: "A", entry: "a.html", location: "session-left-rail", scope: "session" },
+          { id: "b", title: "B", entry: "b.html", location: "session-right-rail", scope: "draft" },
+          { id: "c", title: "C", entry: "c.html", location: "sidebar-item", scope: "always" },
+          { id: "bad-scope", title: "X", entry: "x.html", location: "sidebar-item", scope: "popup" },
+        ],
+      },
+    },
+    rootPath: "/plugins/demo",
+  });
+  assert.deepEqual(
+    parsed.ui?.panels.map((panel) => [panel.id, panel.scope]),
+    [
+      ["a", "session"],
+      ["b", "draft"],
+      ["c", "always"],
+    ],
+  );
+  assert.equal(
+    parsed.diagnostics.filter((diagnostic) => diagnostic.code === "plugin_ui_panel_declaration_invalid")
+      .length,
+    1,
+  );
+});
+
+test("区块 3：面板 layout 排布词表（U3-4 layout）——stack / exclusive 透传，词表外拒载该条目", () => {
+  const parsed = parsePluginExtensionDeclarations({
+    manifest: {
+      ui: {
+        panels: [
+          { id: "a", title: "A", entry: "a.html", location: "session-left-rail", layout: "stack" },
+          { id: "b", title: "B", entry: "b.html", location: "session-left-rail", layout: "exclusive" },
+          { id: "c", title: "C", entry: "c.html", location: "session-right-rail" },
+          { id: "bad-layout", title: "X", entry: "x.html", location: "sidebar-item", layout: "float" },
+          // layout 仅适用于侧边轨槽位：合法值声明在别的槽位同样拒载。
+          { id: "misplaced", title: "Y", entry: "y.html", location: "composer-strip", layout: "stack" },
+        ],
+      },
+    },
+    rootPath: "/plugins/demo",
+  });
+  assert.deepEqual(
+    parsed.ui?.panels.map((panel) => [panel.id, panel.layout]),
+    [
+      ["a", "stack"],
+      ["b", "exclusive"],
+      ["c", undefined],
+    ],
+  );
+  assert.equal(
+    parsed.diagnostics.filter((diagnostic) => diagnostic.code === "plugin_ui_panel_declaration_invalid")
+      .length,
+    2,
+  );
+});
+
+test("区块 3：ui.logo 插件 logo——根内图片路径透传；越界 / 非图片 / 非字符串只丢 logo 不影响面板", () => {
+  const good = parsePluginExtensionDeclarations({
+    manifest: { ui: { logo: "./ui/logo.svg", panels: [{ id: "a", title: "A", entry: "a.html", location: "sidebar-item" }] } },
+    rootPath: "/plugins/demo",
+  });
+  assert.equal(good.ui?.logo, "ui/logo.svg");
+  assert.equal(good.ui?.panels.length, 1);
+
+  const escaping = parsePluginExtensionDeclarations({
+    manifest: { ui: { logo: "../secret.png", panels: [{ id: "a", title: "A", entry: "a.html", location: "sidebar-item" }] } },
+    rootPath: "/plugins/demo",
+  });
+  assert.equal(escaping.ui?.logo, undefined);
+  assert.equal(escaping.ui?.panels.length, 1);
+
+  const notImage = parsePluginExtensionDeclarations({
+    manifest: { ui: { logo: "ui/logo.html", panels: [{ id: "a", title: "A", entry: "a.html", location: "sidebar-item" }] } },
+    rootPath: "/plugins/demo",
+  });
+  assert.equal(notImage.ui?.logo, undefined);
+  assert.equal(notImage.ui?.panels.length, 1);
+  assert.equal(
+    notImage.diagnostics.filter((diagnostic) => diagnostic.code === "plugin_ui_declaration_invalid").length,
+    1,
+  );
+});

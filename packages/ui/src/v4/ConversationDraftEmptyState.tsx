@@ -9,6 +9,7 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Network } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
+import { ExtensionDraftCapsuleRow } from "@/extensionPanels/ExtensionDraftEntries.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
 import { logger } from "@/logger.js";
@@ -82,10 +83,15 @@ function resolveGreetingFontSizePx({
 export function ConversationDraftEmptyState({
   className,
   variant = "default",
+  workspacePath,
+  workspaceIdentity,
 }: {
   className?: string;
   /** 编排草稿的视觉标识（spec: orchestration-tasks.md）：新建入口二选一后，草稿态必须能区分。 */
   variant?: "default" | "orchestration";
+  /** 区块 3：draft-capsule 插件槽位需要（与编排标识同排）。 */
+  workspacePath?: string;
+  workspaceIdentity?: string;
 }) {
   const { intl } = useZCodeIntl();
   const isOfficeMode = useIsOfficeMode();
@@ -205,14 +211,22 @@ export function ConversationDraftEmptyState({
         </span>
         <span>{greeting}</span>
       </p>
-      {variant === "orchestration" ? (
-        <div className="relative z-10 mt-3 flex w-full justify-center">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-ui-base text-foreground-subtle">
-            <Network aria-hidden="true" className="size-3.5 shrink-0" />
-            {intl.formatMessage({ id: "chat.empty.orchestrationBadge" })}
-          </span>
-        </div>
-      ) : null}
+      {/* 区块 3：编排标识与插件胶囊（draft-capsule 槽位）同排——此前分属两个容器上下堆叠。 */}
+      <ExtensionDraftCapsuleRow
+        workspacePath={workspacePath}
+        workspaceIdentity={workspaceIdentity}
+        badge={
+          variant === "orchestration" ? (
+            <span
+              data-testid="chat-empty-orchestration-badge"
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1 text-ui-base text-foreground-subtle"
+            >
+              <Network aria-hidden="true" className="size-3.5 shrink-0" />
+              {intl.formatMessage({ id: "chat.empty.orchestrationBadge" })}
+            </span>
+          ) : null
+        }
+      />
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
   NotepadTextIcon,
   PackageIcon,
   PaletteIcon,
+  PuzzleIcon,
   SquareTerminalIcon,
   TerminalIcon,
   WaypointsIcon,
@@ -324,6 +325,10 @@ export function SidePaneTabIcon({ tab }: { tab: WorkspaceSidePaneTab }) {
     return <FileDiffIcon className="size-3.5" />;
   }
 
+  if (tab.type === "extension-panel") {
+    return <PuzzleIcon className="size-3.5" />;
+  }
+
   if (tab.type === "treemapping") {
     return <MapIcon className="size-3.5" />;
   }
@@ -534,6 +539,10 @@ export function getSidePaneTabTitle(
 
   if (tab.type === "git") {
     return formatMessage({ id: "sidePane.review" });
+  }
+
+  if (tab.type === "extension-panel") {
+    return tab.title;
   }
 
   if (tab.type === "treemapping") {

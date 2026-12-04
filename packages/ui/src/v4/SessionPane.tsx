@@ -286,6 +286,8 @@ import {
   dispatchConversationSelectionAdd,
   type ConversationSelectionReference,
 } from "@/lib/conversationSelectionReference.js";
+import { ExtensionComposerStrip } from "@/extensionPanels/ExtensionComposerStrip.js";
+import { ExtensionDraftShortcutRow } from "@/extensionPanels/ExtensionDraftEntries.js";
 
 export interface SessionPaneProps {
   paneId: string;
@@ -2000,7 +2002,12 @@ export function SessionPane({
       const childSessionId = await createSelectionSideChat(pendingKey, async () => {
         const ack = await dispatchCommand(
           "createSelectionSideSession",
-          { firstInput: { text, ...(modelSelection ? { modelSelection } : {}) } },
+          {
+            firstInput: {
+              text,
+              ...(modelSelection ? { modelSelection } : {}),
+            },
+          },
           sessionId,
           undefined,
           undefined,
@@ -2104,10 +2111,22 @@ export function SessionPane({
     // 关键词固定同时包含中英文别名，任一 locale 下输入 side / btw / 辅助 都能搜到。
     // `/btw` 是 `/side` 的等价别名，适配不同用户输入习惯，面板中各自独立展示。
     const sharedKeywords = ["side", "btw", "side chat", "auxiliary", "辅助对话", "辅助", "侧边"];
-    const description = intl.formatMessage({ id: "chat.slash.app.side.description" });
+    const description = intl.formatMessage({
+      id: "chat.slash.app.side.description",
+    });
     return [
-      { value: "side", description, keywords: sharedKeywords, run: openNewSelectionSideChat },
-      { value: "btw", description, keywords: sharedKeywords, run: openNewSelectionSideChat },
+      {
+        value: "side",
+        description,
+        keywords: sharedKeywords,
+        run: openNewSelectionSideChat,
+      },
+      {
+        value: "btw",
+        description,
+        keywords: sharedKeywords,
+        run: openNewSelectionSideChat,
+      },
     ].filter((command) => !cliSlashCommandNames.has(command.value));
   }, [
     cliSlashCommandNames,
@@ -2739,14 +2758,21 @@ export function SessionPane({
           }
         }
         const draftConfigPayload = buildDraftCreateConfigPayload(
-          { ...draftConfigRef.current, modelSelection: submission.modelSelection },
+          {
+            ...draftConfigRef.current,
+            modelSelection: submission.modelSelection,
+          },
           appFollowupMode,
         );
         // 视觉委托模型不进 createSession config（覆盖面不消费）；该 slash 路径的
         // 委托值随 dispatchSlashCommand 内部 sendText payload 的 ...submission 携带。
         const createAck = await dispatchSubmissionCommand(
           "createSession",
-          { workspaceId: workspaceKey, ...draftConfigPayload, ...orchestrationCreatePayload },
+          {
+            workspaceId: workspaceKey,
+            ...draftConfigPayload,
+            ...orchestrationCreatePayload,
+          },
           null,
         );
         if (createAck.status !== "accepted") {
@@ -2822,7 +2848,10 @@ export function SessionPane({
         // fallback 有 prewarm 投影时必须以 Agent 当前配置为 base；只有从未拿到投影
         // 才使用冻结的初始化元组。否则 provider fallback 后会把 localStorage 旧模型重新写回。
         const draftConfigPayload = buildDraftCreateConfigPayload(
-          { ...draftConfigRef.current, modelSelection: submission.modelSelection },
+          {
+            ...draftConfigRef.current,
+            modelSelection: submission.modelSelection,
+          },
           appFollowupMode,
         );
         if (readyAttachments.length === 0 && !sharedContextRefs?.length) {
@@ -2861,7 +2890,11 @@ export function SessionPane({
         // 不做任何附件上传，也不会让非 ready 附件绕过 composer 门禁。
         const createAck = await dispatchSubmissionCommand(
           "createSession",
-          { workspaceId: workspaceKey, ...draftConfigPayload, ...orchestrationCreatePayload },
+          {
+            workspaceId: workspaceKey,
+            ...draftConfigPayload,
+            ...orchestrationCreatePayload,
+          },
           null,
         );
         if (createAck.status !== "accepted") {
@@ -3658,7 +3691,9 @@ export function SessionPane({
             label: intl.formatMessage({ id: "knowledge.analyzingDistill" }),
             startedAt: Date.now(),
           });
-          toast(intl.formatMessage({ id: "knowledge.distillDispatched" }), { variant: "info" });
+          toast(intl.formatMessage({ id: "knowledge.distillDispatched" }), {
+            variant: "info",
+          });
         } else {
           toast(intl.formatMessage({ id: "knowledge.distillDispatchFailed" }), {
             variant: "warning",
@@ -3826,7 +3861,10 @@ export function SessionPane({
   // runtime 不在线（崩溃后重连中或重连失败）时，旧快照里的运行项已经没有执行者：
   // 停止入口隐藏；重连后的 CLI 投影给出真正的终态。
   const runtimeOffline = sessionId !== null && snapshot !== null && state.status !== "live";
-  const runtimeExitNotice = useAgentRuntimeExitNotice({ workspacePath, workspaceIdentity });
+  const runtimeExitNotice = useAgentRuntimeExitNotice({
+    workspacePath,
+    workspaceIdentity,
+  });
   const runtimeExitBanner = runtimeExitNotice.exit ? (
     <AgentRuntimeExitBanner exit={runtimeExitNotice.exit} onDismiss={runtimeExitNotice.dismiss} />
   ) : null;
@@ -4422,7 +4460,10 @@ export function SessionPane({
       // 按 product turn 身份整轮移除：service 的 issue 已带 productTurnId，
       // 不再用 turnOrdinal 索引 UI 的 per-query 列表（两套编号会错位）。
       deselectShareProductTurn(sessionId, productTurnId);
-      updateShareDockState(sessionId, { disclosureAccepted: false, error: null });
+      updateShareDockState(sessionId, {
+        disclosureAccepted: false,
+        error: null,
+      });
     },
     [deselectShareProductTurn, sessionId, updateShareDockState],
   );
@@ -4480,7 +4521,10 @@ export function SessionPane({
     (rowId: number) => {
       if (sessionId) toggleShareRow(sessionId, rowId);
       if (sessionId) {
-        updateShareDockState(sessionId, { disclosureAccepted: false, error: null });
+        updateShareDockState(sessionId, {
+          disclosureAccepted: false,
+          error: null,
+        });
       }
     },
     [sessionId, toggleShareRow, updateShareDockState],
@@ -4636,78 +4680,92 @@ export function SessionPane({
       />
     ) : null;
   const composerNode = readOnly ? null : (
-    <ConversationComposer
-      statusContent={showQuotaBanner ? null : statusCapsules}
-      queueContent={blockingInteractionId ? null : queueNode}
-      key="conversation-composer"
-      // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
-      snapshot={snapshot}
-      sessionId={sessionId}
-      // 草稿 taskId 仍为 null，但 prewarm 已经拥有独立 AgentRuntime。
-      // 只给 Skill catalog 下发 effective id，避免 UI 扫到 prewarm runtime 尚未加载的新 Skill。
-      skillCatalogSessionId={effectiveSessionId}
-      onSetPinnedSkills={handleDraftSetPinnedSkills}
-      draftMode={isDraft}
-      draftConfig={draftConfig}
-      composerDraft={composerDraft}
-      replaceComposerDraft={replaceComposerDraft}
-      submissionReady={composerSubmissionReady}
-      updateComposerContent={updateComposerContent}
-      createSubmissionFromComposer={createSubmissionFromComposer}
-      contextHeader={isDraft ? draftComposerHeader : undefined}
-      centered={isDraft}
-      blockingRequestId={blockingInteractionId}
-      listenAddToChatEvents={focused}
-      externalTextInsertRequest={focused && sessionId === null ? composerTextInsertRequest : null}
-      onExternalTextInsertApplied={handleExternalTextInsertApplied}
-      autoFocusEnabled={focused}
-      disabled={
-        connecting ||
-        draftRuntimeRebuilding ||
-        queueEditActiveForCurrentComposer ||
-        quotaBanner.state.blocksSubmit
-      }
-      workspacePath={workspacePath}
-      workspaceIdentity={workspaceIdentity}
-      remoteSessionId={remoteSessionId ?? undefined}
-      modelSelectionView={modelSelectionView}
-      modelSelectionState={modelSelectionRead.state}
-      modelSelectionReload={modelSelectionRead.reload}
-      attachmentSessionId={effectiveSessionId}
-      attachmentPut={attachmentPut}
-      onRuntimeRestart={onRuntimeRestart}
-      onRuntimeLifecycle={onRuntimeLifecycle}
-      provider={provider}
-      telemetryDraftConfig={telemetryDraftConfig}
-      telemetryVisible={telemetryVisible && conversationTelemetryForegroundEnabled}
-      readPlanIdentitySnapshot={readPlanIdentitySnapshot}
-      onSendText={handleSendText}
-      onDraftStateChange={handleComposerDraftStateChange}
-      composerRestoreRequest={composerRestoreRequest}
-      onComposerRestoreApplied={handleComposerRestoreApplied}
-      onStop={handleStopFromButton}
-      onSelectModel={handleSelectModel}
-      onSelectThought={handleSelectThought}
-      onSwitchMode={handleSwitchMode}
-      onOpenRunningBackgroundWorks={
-        sessionId && runningBackgroundWorkCount > 0 ? handleOpenRunningBackgroundWorks : undefined
-      }
-      backgroundWorkOpenTarget={soleRunningWorkflowRunTarget ? "workflow-run" : "panel"}
-      // 父轮结束后 subagents.running 的目录投影可能短暂落后于仍为 running 的
-      // backgroundWorks；Composer 若直接读目录会提前隐藏 Agent 入口。这里复用状态面板按
-      // childSessionId 精确回退后的计数，让两个入口共享同一份运行态真值。
-      runningSubagentCount={runningAgentCount}
-      onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
-      onSendCompressionCommand={handleSendCompressionCommand}
-      error={composerError}
-      onDismissError={handleDismissComposerError}
-      onOpenModelSettings={handleOpenModelSettings}
-      onOpenModelUpgrade={handleOpenModelUpgrade}
-      onOpenCodeViewer={onOpenCodeViewer}
-      suppressGoalCommands={selectionSideChat}
-      appSlashCommands={appSlashCommands}
-      onDropTargetControllerChange={handleDropTargetControllerChange}
-    />
+    <>
+      <ConversationComposer
+        statusContent={
+          showQuotaBanner ? null : (
+            <>
+              {statusCapsules}
+              {/* 区块 3：composer-strip 槽位 = 状态胶囊同排的插件气泡入口（视觉终版）。 */}
+              <ExtensionComposerStrip
+                workspacePath={workspacePath}
+                workspaceIdentity={workspaceIdentity}
+                sessionId={sessionId}
+              />
+            </>
+          )
+        }
+        queueContent={blockingInteractionId ? null : queueNode}
+        key="conversation-composer"
+        // Snapshot 仍服务用量、路由与运行态；工具栏的 mode/model 只读下方 Composer Draft。
+        snapshot={snapshot}
+        sessionId={sessionId}
+        // 草稿 taskId 仍为 null，但 prewarm 已经拥有独立 AgentRuntime。
+        // 只给 Skill catalog 下发 effective id，避免 UI 扫到 prewarm runtime 尚未加载的新 Skill。
+        skillCatalogSessionId={effectiveSessionId}
+        onSetPinnedSkills={handleDraftSetPinnedSkills}
+        draftMode={isDraft}
+        draftConfig={draftConfig}
+        composerDraft={composerDraft}
+        replaceComposerDraft={replaceComposerDraft}
+        submissionReady={composerSubmissionReady}
+        updateComposerContent={updateComposerContent}
+        createSubmissionFromComposer={createSubmissionFromComposer}
+        contextHeader={isDraft ? draftComposerHeader : undefined}
+        centered={isDraft}
+        blockingRequestId={blockingInteractionId}
+        listenAddToChatEvents={focused}
+        externalTextInsertRequest={focused && sessionId === null ? composerTextInsertRequest : null}
+        onExternalTextInsertApplied={handleExternalTextInsertApplied}
+        autoFocusEnabled={focused}
+        disabled={
+          connecting ||
+          draftRuntimeRebuilding ||
+          queueEditActiveForCurrentComposer ||
+          quotaBanner.state.blocksSubmit
+        }
+        workspacePath={workspacePath}
+        workspaceIdentity={workspaceIdentity}
+        remoteSessionId={remoteSessionId ?? undefined}
+        modelSelectionView={modelSelectionView}
+        modelSelectionState={modelSelectionRead.state}
+        modelSelectionReload={modelSelectionRead.reload}
+        attachmentSessionId={effectiveSessionId}
+        attachmentPut={attachmentPut}
+        onRuntimeRestart={onRuntimeRestart}
+        onRuntimeLifecycle={onRuntimeLifecycle}
+        provider={provider}
+        telemetryDraftConfig={telemetryDraftConfig}
+        telemetryVisible={telemetryVisible && conversationTelemetryForegroundEnabled}
+        readPlanIdentitySnapshot={readPlanIdentitySnapshot}
+        onSendText={handleSendText}
+        onDraftStateChange={handleComposerDraftStateChange}
+        composerRestoreRequest={composerRestoreRequest}
+        onComposerRestoreApplied={handleComposerRestoreApplied}
+        onStop={handleStopFromButton}
+        onSelectModel={handleSelectModel}
+        onSelectThought={handleSelectThought}
+        onSwitchMode={handleSwitchMode}
+        onOpenRunningBackgroundWorks={
+          sessionId && runningBackgroundWorkCount > 0 ? handleOpenRunningBackgroundWorks : undefined
+        }
+        backgroundWorkOpenTarget={soleRunningWorkflowRunTarget ? "workflow-run" : "panel"}
+        // 父轮结束后 subagents.running 的目录投影可能短暂落后于仍为 running 的
+        // backgroundWorks；Composer 若直接读目录会提前隐藏 Agent 入口。这里复用状态面板按
+        // childSessionId 精确回退后的计数，让两个入口共享同一份运行态真值。
+        runningSubagentCount={runningAgentCount}
+        onRecoverCustomModelSelection={handleRecoverCustomModelSelection}
+        onSendCompressionCommand={handleSendCompressionCommand}
+        error={composerError}
+        onDismissError={handleDismissComposerError}
+        onOpenModelSettings={handleOpenModelSettings}
+        onOpenModelUpgrade={handleOpenModelUpgrade}
+        onOpenCodeViewer={onOpenCodeViewer}
+        suppressGoalCommands={selectionSideChat}
+        appSlashCommands={appSlashCommands}
+        onDropTargetControllerChange={handleDropTargetControllerChange}
+      />
+    </>
   );
   const conversationBottomDockContent = readOnly ? (
     <ComposerStatusRow key={sessionId}>{statusCapsules}</ComposerStatusRow>
@@ -4830,6 +4888,17 @@ export function SessionPane({
           workspaceIdentity={workspaceIdentity}
           remoteSessionId={remoteSessionId ?? undefined}
           isDesktop={isDesktop}
+        />
+      ) : null}
+      {/* 区块 3：draft-shortcut 插件槽位——新建任务页输入框下方，与官方快捷入口同一配方；
+          排在官方快捷入口下方并收窄间距，视觉上归为同一组；没有官方入口时沿用它的间距。 */}
+      {isDraft ? (
+        <ExtensionDraftShortcutRow
+          className={
+            !isOfficeMode || sharedSettings?.proactiveSuggestionsEnabled === true ? "mt-3" : "mt-6"
+          }
+          workspacePath={workspacePath}
+          workspaceIdentity={workspaceIdentity}
         />
       ) : null}
     </>
@@ -4991,6 +5060,8 @@ export function SessionPane({
                   <div data-testid={TID_CHAT_EMPTY} className="w-full">
                     <ConversationDraftEmptyState
                       variant={isOrchestrationDraft ? "orchestration" : "default"}
+                      workspacePath={workspacePath}
+                      workspaceIdentity={workspaceIdentity}
                     />
                   </div>
                 ) : null

@@ -36,6 +36,8 @@ import {
   sanitizePluginId,
   throwIfAborted,
 } from "./helpers.js";
+// 区块 3：bootstrap 面板资产 op 需要同一份「插件根内路径」裁决（U3-3），经 barrel 对外导出。
+export { resolveInside } from "./helpers.js";
 import { scanSkillFilesUnderRootSync } from "../skills/scan.js";
 import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
 import { listPluginHookSources } from "./hook-sources.js";
@@ -362,6 +364,8 @@ function createPluginMetadata(
     skillRootCount: component.skillRoots.length,
     // 区块 2：声明段投影随元数据下发；运行时资格裁决在 extension-tool-loader（E2-1）。
     ...(loaded.manifest.tools ? { tools: loaded.manifest.tools } : {}),
+    // 区块 3：ui 声明段投影随元数据下发；沙箱挂载与桥能力裁决在 UI 宿主（spec U3-14）。
+    ...(loaded.manifest.ui ? { ui: loaded.manifest.ui } : {}),
     source: loaded.source,
     userConfig: loaded.manifest.userConfig,
     version: loaded.manifest.version,

@@ -17,6 +17,7 @@ import {
 // 上述旧协议 client/server 组删除时，本文件整体删除。
 // 注：外部零消费 schema 多为存活 schema 联合的内部依赖，随宿主文件一起处理，勿单删。
 import { bashOutputDisplaySchema } from "../bash-output-display.js";
+import { EXTENSION_PANEL_LAYOUTS, EXTENSION_PANEL_SCOPES } from "../plugin-panel-protocol.js";
 // 后台详情共享精简的只读响应 schema，不携带命令或计时元数据。
 export * from "../background-bash-output.js";
 import { executionOutputPreviewSchema } from "../execution-output-preview.js";
@@ -184,7 +185,10 @@ const zcodeCreateWorkflowCausalityGraphDisplaySchema = z
             lane: z.string().min(1).max(64),
             steps: z.array(z.string().min(1).max(64)).min(1).max(64),
             member: z
-              .object({ index: z.number().int().nonnegative(), of: z.number().int().positive() })
+              .object({
+                index: z.number().int().nonnegative(),
+                of: z.number().int().positive(),
+              })
               .strict()
               .optional(),
             many: z.literal(true).optional(),
@@ -195,7 +199,9 @@ const zcodeCreateWorkflowCausalityGraphDisplaySchema = z
     handoffs: z
       .array(
         zcodeWorkflowEdgeSchema
-          .extend({ types: z.array(z.string().min(1).max(128)).min(1).max(8).optional() })
+          .extend({
+            types: z.array(z.string().min(1).max(128)).min(1).max(8).optional(),
+          })
           .strict(),
       )
       .max(256),
@@ -361,7 +367,10 @@ export const zcodeStorageStartupStateSchema = z
   .strict()
   .superRefine((state, context) => {
     if (state.phase === "failed" && !state.errorCode)
-      context.addIssue({ code: "custom", message: "failed requires errorCode" });
+      context.addIssue({
+        code: "custom",
+        message: "failed requires errorCode",
+      });
   });
 export type ZCodeStorageStartupState = z.infer<typeof zcodeStorageStartupStateSchema>;
 
@@ -2570,6 +2579,28 @@ export const zcodePluginComponentGroupSchema = z
   .strict();
 export type ZCodePluginComponentGroup = z.infer<typeof zcodePluginComponentGroupSchema>;
 
+// 区块 3：`manifest.ui.panels[]` 的可序列化投影（镜像 contracts PluginUiPanelDeclaration）。
+// permissions 保持字符串数组——词表裁决在挂载运行时（UI 宿主），协议层不做词表校验（U3-14）。
+export const zcodePluginUiPanelSchema = z
+  .object({
+    id: nonEmptyString,
+    title: nonEmptyString,
+    titleI18n: z.record(z.string(), z.string()).optional(),
+    location: nonEmptyString,
+    permissions: z.array(z.string()).optional(),
+    // 图标入口槽位（sidebar-item / header-action）的宿主内置图标 id；词表外由 UI 回退。
+    icon: nonEmptyString.optional(),
+    // 展示范围（EXTENSION_PANEL_SCOPES 词表）：always（缺省）/ session / draft。
+    scope: z.enum(EXTENSION_PANEL_SCOPES).optional(),
+    // 排布（EXTENSION_PANEL_LAYOUTS 词表）：stack 可并排（缺省）/ exclusive 独占该槽位。
+    layout: z.enum(EXTENSION_PANEL_LAYOUTS).optional(),
+    // 面板内容入口（插件根内相对路径）：UI 宿主据此构造 zcode-ext-panel:// 源或
+    // panelAsset/get 请求（spec U3-3）。
+    entry: nonEmptyString,
+  })
+  .strict();
+export type ZCodePluginUiPanel = z.infer<typeof zcodePluginUiPanelSchema>;
+
 export const zcodePluginInfoSchema = z
   .object({
     id: nonEmptyString,
@@ -2589,6 +2620,15 @@ export const zcodePluginInfoSchema = z
     // 权威组件清单（名称 + 可选描述），由 CLI 对插件根目录枚举得出，与启用态无关。
     // 详情 UI 直接展示，取代旧的「数量取协议、名称靠 UI 侧 join」脆弱方案。optional 兼容旧 payload。
     components: z.array(zcodePluginComponentGroupSchema).optional(),
+    // 区块 3：ui 声明段投影随 list 下发；沙箱挂载与桥能力裁决在 UI 宿主（U3-14）。optional 兼容旧 payload。
+    ui: z
+      .object({
+        panels: z.array(zcodePluginUiPanelSchema),
+        // 插件 logo（插件根内的图片相对路径）：Dock 图标位与设置页展示。
+        logo: nonEmptyString.optional(),
+      })
+      .strict()
+      .optional(),
     declaredMcpServerNames: z.array(z.string()).optional(),
     hostMcpServerNames: z.array(z.string()).optional(),
     mcpServerNames: z.array(z.string()),
@@ -2628,6 +2668,59 @@ export const zcodePluginsListResultSchema = z
   })
   .strict();
 export type ZCodePluginsListResult = z.infer<typeof zcodePluginsListResultSchema>;
+
+// ── 区块 3：扩展面板桥（spec: packages/ui/specs/plugin-ui-sandbox.md）──
+
+// plugins/panelAsset/get：Web / 手机 Web 端面板内容源（桌面走 zcode-ext-panel:// 授权协议）。
+// 服务端校验：插件根内路径 + MIME 白名单 + 单资源 2MB 上限（U3-3）。
+export const zcodePluginsPanelAssetGetParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    path: nonEmptyString,
+  })
+  .strict();
+export const zcodePluginsPanelAssetGetResultSchema = z
+  .object({
+    contentBase64: z.string(),
+    mime: nonEmptyString,
+  })
+  .strict();
+export type ZCodePluginsPanelAssetGetParams = z.infer<typeof zcodePluginsPanelAssetGetParamsSchema>;
+export type ZCodePluginsPanelAssetGetResult = z.infer<typeof zcodePluginsPanelAssetGetResultSchema>;
+
+// plugins/panelData/get|set：面板唯一持久化（插件 dataPath 下 ui-panel.json，总量 ≤64KB，U3-11）。
+export const zcodePluginsPanelDataGetParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    key: nonEmptyString,
+  })
+  .strict();
+export const zcodePluginsPanelDataGetResultSchema = z
+  .object({
+    found: z.boolean(),
+    value: z.unknown().optional(),
+  })
+  .strict();
+export type ZCodePluginsPanelDataGetParams = z.infer<typeof zcodePluginsPanelDataGetParamsSchema>;
+export type ZCodePluginsPanelDataGetResult = z.infer<typeof zcodePluginsPanelDataGetResultSchema>;
+
+export const zcodePluginsPanelDataSetParamsSchema = z
+  .object({
+    workspace: zcodeWorkspaceRefSchema,
+    pluginId: nonEmptyString,
+    key: nonEmptyString,
+    value: z.unknown(),
+  })
+  .strict();
+export const zcodePluginsPanelDataSetResultSchema = z
+  .object({
+    ok: z.boolean(),
+  })
+  .strict();
+export type ZCodePluginsPanelDataSetParams = z.infer<typeof zcodePluginsPanelDataSetParamsSchema>;
+export type ZCodePluginsPanelDataSetResult = z.infer<typeof zcodePluginsPanelDataSetResultSchema>;
 
 // ── Plugin 对话引用 catalog──
 // Session-scoped 只读投影：带 sessionId → 该 Session 创建时冻结的身份 catalog；
@@ -3631,7 +3724,12 @@ export const zcodeOrchestrationPlanNodeSchema = z
     reuseChildTaskId: z.string().nullable().optional(),
     /** 画布布局（用户拖动/缩放的自由布局持久化；缺省 = 自动分层布局）。 */
     layout: z
-      .object({ x: z.number(), y: z.number(), w: z.number().optional(), h: z.number().optional() })
+      .object({
+        x: z.number(),
+        y: z.number(),
+        w: z.number().optional(),
+        h: z.number().optional(),
+      })
       .optional(),
   })
   .strict();
@@ -3876,7 +3974,10 @@ export const zcodeFeatureAnchorProtocolSchema = z
   })
   .strict();
 export const zcodeFeatureRelationProtocolSchema = z
-  .object({ toId: nonEmptyString, kind: z.enum(["relates", "depends", "affects", "part_of"]) })
+  .object({
+    toId: nonEmptyString,
+    kind: z.enum(["relates", "depends", "affects", "part_of"]),
+  })
   .strict();
 export const zcodeFeatureSummaryProtocolSchema = z
   .object({
@@ -4092,6 +4193,10 @@ export const zcodeProtocolMethods = {
   pluginsResetConfig: "plugins/resetConfig",
   pluginsValidate: "plugins/validate",
   pluginsDescribe: "plugins/describe",
+  // 区块 3：扩展面板沙箱内容源与面板数据（spec U3-3 / U3-11）。
+  pluginsPanelAssetGet: "plugins/panelAsset/get",
+  pluginsPanelDataGet: "plugins/panelData/get",
+  pluginsPanelDataSet: "plugins/panelData/set",
   automationCreate: "automation/create",
   automationUpdate: "automation/update",
   automationCheckTaskBinding: "automation/checkTaskBinding",
@@ -4171,14 +4276,23 @@ export const zcodeStoragePreparationFrameSchema = z.discriminatedUnion("method",
     })
     .strict(),
   z
-    .object({ method: z.literal("startup/storagePrepared"), params: z.object({}).strict() })
+    .object({
+      method: z.literal("startup/storagePrepared"),
+      params: z.object({}).strict(),
+    })
     .strict(),
   z
-    .object({ method: z.literal("startup/storageState"), params: zcodeStorageStartupStateSchema })
+    .object({
+      method: z.literal("startup/storageState"),
+      params: zcodeStorageStartupStateSchema,
+    })
     .strict(),
 ]);
 export const zcodeStoragePathReadySchema = z
-  .object({ method: z.literal("startup/storagePathReady"), reuse: z.boolean().optional() })
+  .object({
+    method: z.literal("startup/storagePathReady"),
+    reuse: z.boolean().optional(),
+  })
   .strict();
 export * from "../localTtft.js";
 

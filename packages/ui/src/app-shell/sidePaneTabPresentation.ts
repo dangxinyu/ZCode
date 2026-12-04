@@ -70,6 +70,9 @@ export function getSidePaneTabSearchHint(tab: WorkspaceSidePaneTab): string {
   }
   if (tab.type === "terminal" || tab.type === "bash-output")
     return `${tab.title} terminal shell command`;
+  if (tab.type === "extension-panel") {
+    return `${tab.title} ${tab.pluginName} extension panel plugin`;
+  }
   return tab.source.path ?? tab.source.title;
 }
 

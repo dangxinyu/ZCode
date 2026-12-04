@@ -7,6 +7,7 @@ import { cn } from "@/components/lib/utils.js";
 import type { WorkspaceHeaderActionSectionProps } from "@/WorkspaceHeaderSections/shared.js";
 import { ConversationShareMenu } from "@/ConversationShareMenu.js";
 import { DesktopWindowControls } from "@/DesktopWindowControls.js";
+import { ExtensionHeaderActions } from "@/extensionPanels/ExtensionHeaderActions.js";
 
 export type { WorkspaceHeaderActionSectionProps } from "@/WorkspaceHeaderSections/shared.js";
 
@@ -51,6 +52,11 @@ export function WorkspaceHeaderActionSection({
         disabled={reloadSessionDisabled}
         pending={reloadSessionPending}
         useWindowsCaptionSpacing={useWindowsCaptionSpacing}
+      />
+      {/* 区块 3：header-action 槽位——扩展插件的头部图标入口（点击开插件全页面板）。 */}
+      <ExtensionHeaderActions
+        workspaceAbsPath={workspaceAbsPath}
+        workspaceIdentity={workspaceIdentity}
       />
       {variant === "task" ? (
         <WorkspaceEditorButtonGroup

@@ -1,0 +1,554 @@
+# 代码扩展插件 · 区块 3：UI 沙箱、挂载点治理与面板消息桥（`ui` 声明段接入宿主界面）
+
+> 所属链路：区块 1（清单声明段，spec `apps/zcode-cli/packages/adapters/specs/plugin-manifest-extensions.md`）
+> → 区块 2（进程内工具，spec `apps/zcode-cli/packages/core/specs/plugin-in-process-tools.md`）
+> → **区块 3（本 spec）**：扩展插件的 `ui.panels` 以沙箱面板挂进宿主界面，经消息桥获得受控能力
+> → 区块 4：分发与生命周期（启停热应用、远程面板同步、dataPath 清理）。
+> 术语按仓库根 `CONTEXT.md`（本区块新增 Extension Panel / Mount Point / Panel Bridge）。
+>
+> **修订记录**
+>
+> - 第 1 版（2026-12-03）：初版。定义沙箱形态（桌面 / Web 分端）、挂载点治理模型与
+>   v1 槽位取舍、消息桥协议与能力面、UI 权限词表、加载超时与失败隔离、验收场景。
+> - 第 2 版（2026-12-03，实现后同步）：新增 **`header-action` 槽位**（用户圈选的头部
+>   小图标入口位）并落地 `sidebar-item`。图标入口槽位新增清单字段 `icon`（宿主内置
+>   图标词表 `EXTENSION_PANEL_ICONS` 声明式选择，词表外回退 puzzle 不拒载）；
+>   `header-action` 数量上限 5、点击语义统一为打开插件全页面板（浮层宿主
+>   ExtensionPanelPageOverlay，覆盖会话区保留主导航）。top-bar-strip 的用户诉求
+>   由本槽位承接，维持推迟；session-left-rail 维持推迟。
+> - 第 3 版（2026-12-03，实现后同步）：用户确认「全都要，为了自由」——新增 4 个槽位并全部
+>   落地容器：`settings-nav-item`（设置导航条目，点击在设置内容区开插件页浮层，不侵入
+>   SettingsSectionId 封闭路由）、`sidebar-top-action` / `sidebar-bottom-action`（侧栏
+>   顶部/底部图标入口，复用 header-action 同型按钮）、`session-left-rail` /
+>   `session-right-rail`（会话左右留白挂件轨：≥1280px 宽屏常驻、宽 240px、可折叠、
+>   窄屏隐藏——唯一「常驻内容」形态）。`composer-strip` 落容器（输入框上方 96px 条带，
+>   横向滚动不折叠）。当前注册表 11 个槽位、10 个有容器，仅 `top-bar-strip` 保持占位。
+>   数量上限按用户取向放宽：header-action 维持 5，其余入口类槽位暂不设硬上限。
+> - 第 4 版（2026-12-03，实现后同步）：`sidebar-item` 的调整控件终版——**一条常驻细线**
+>   （1px 视线 + 上下命中带），按住上下拖动调整上方插件块的可见高度（往上收、往下放、
+>   无上限（上限=视口 40%，防横杠吃掉侧栏），块内滚动；localStorage 记忆，最小 **3 个
+>   条目高（104px，用户拍板「上界保留三个的位置」）**，键盘 ↑/↓ 微调）。**默认位置 = 内容自然高度（紧跟导航下方）**，40% 仅是拖动上限
+>   不是初始值；记忆 key v2——无上限时代拖出的历史脏值作废，仅在用户主动拖动后写入。插件条目以普通
+>   导航按钮形态直接排在导航流里，无框、无独立滚动盒；**零插件时线照常可拖**——拖动
+>   使线下移，空出的高度即未来插件条目的位置（不放占位空盒）。
+>   使线下移，空出的高度即未来插件条目的位置（不放占位空盒）。
+> - 第 5 版（2026-12-03，独立验证返工后同步；**本版含需用户确认的 spec 变更**）：
+>   1. `sidebar-item` 调整线终版修订——线管理的不再只是「插件块」，而是**导航区整体**
+>      （新任务 / 自动化 / 插件市场 / 知识库 / 搜索 与插件条目同处一个可滚动区）。往上拖线
+>      → 底部导航按钮依次滚入折叠区；往下拖 → 撑开。上界 = 视口 60%（最小 240px），
+>      下界 **104px**（用户箭头指向「搜索」下方；按实测几何「搜索」底边 − 滚动区顶边 = 101px，136px 会多露出「自动化」）。
+>      第 4 版的「40% / 104px / 插件块」作废；记忆 key 升 **v3**（旧值作废）。
+>   2. 桌面端口发放：沙箱 iframe 未授予 `allow-same-origin`，桌面与 Web 加载后的文档 origin
+>      均为 opaque，`postMessage` 的 targetOrigin 统一为 `'*'`（目标窗口由 `contentWindow`
+>      限定；按 URL origin 定向会被静默丢弃，导致面板永远收不到 port）。
+>   3. U3-7 补全：全页面板浮层宿主订阅插件投影，活跃页所属插件停用 / 卸载时立即关闭
+>      （此前只有槽位容器随投影卸载，浮层会残留）。
+>   4. `panelAsset/get` 服务端补 realpath 包含校验，与桌面 `zcode-ext-panel://` handler 对齐。
+>   5. `session-*-rail` 折叠态宽度收为 24px（仅展开按钮），不再以 240px 透明层压住会话区。
+>   6. 面板→宿主请求的 60s 超时改为真实生效（竞速），到点回 `timeout` 并释放并发名额；
+>      宿主→面板主动调用（v1 未用、且无 response 帧处理）从桥中移除。
+>   7. `session-*-rail` 视觉终版（用户拍板）：**无边线、无底色**，面板内容直接浮在会话区
+>      两侧空白处（占真实布局宽度、会话列让位，不再绝对定位盖住正文）；窄屏隐藏改用
+>      **CSS 媒体查询**（`hidden min-[1280px]:flex`）而非 JS 视口状态——部分宿主（内嵌浏览器
+>      经 CDP 改视口）不派发 resize / matchMedia 事件，JS 判断会锁死轨不渲染。
+>   8. `composer-strip` 视觉终版（用户拍板）：面板卡片改为**气泡形式**，与会话用户气泡同一
+>      配方（`rounded-xl` + `border-border` + `bg-surface`），尾角 `rounded-br-xs` 指向下方
+>      输入框，标题行不画分隔线。
+>   9. `composer-strip` 交互终版（用户拍板，推翻第 8 条的「气泡卡片」）：**只做气泡入口**——
+>      与状态胶囊（处理中 / 知识库）同排同配方（`rounded-full h-8 bg-input` 胶囊，经
+>      `statusContent` 并入 `ComposerStatusRow`），图标 = 清单 `icon` 词表（可自定义），
+>      点击开全页面板；**不再在该槽位挂载沙箱 iframe**，96px 内容区上限随之作废；
+>      行宽不足时插件气泡 label 最先折叠（ComposerStatusRow 折行清单加入 `extension`）。
+>   10. `composer-strip` 点击行为终版（用户拍板并实证，细化第 9 条）：气泡点击**弹小窗**
+>       （Popover 320×288，Content 内挂 `ExtensionPanelContainer` 沙箱容器，桥握手同轨），
+>       不再开全页面板；展开身份走 ComposerStatusRow 共享 context（一次只开一个，与官方
+>       胶囊互斥）；小窗关闭即卸载面板，plugin-data 持久化不丢（记笔记小窗 Web 实证：
+>       保存 → 已保存 → 列表即时更新）。
+>   11. 面板清单新增 **`scope` 展示范围字段**（用户拍板：左右轨只应在真实会话出现，不在
+>       新建会话草稿视图出现）：词表 `EXTENSION_PANEL_SCOPES = always / session / draft`，
+>       缺省 `always`（现状不变）；`session` 仅真实会话视图挂载，`draft` 仅新建会话视图，
+>       词表外整条拒载（同 location 的 fail-closed 策略）。宿主按当前视图裁决挂载
+>       （workspace 轨以 activeTaskId 区分），轮次导航器、头部等既有布局不受影响。
+>   12. **顶部 Dock**（`top-bar-strip` 槽位落地，用户拍板：参考 macOS 程序坞）：头部居中一排
+>       图标 = 当前会话里「在会话区有面板」的插件（session-left/right-rail、composer-strip），
+>       亮 + 下方圆点 = 任一部件开启。点击 = 整个插件一键开 / 关；**悬停弹出部件面板**：
+>       列出该插件的每个扩展部件、位置名、位置示意图与**独立开关**——每个部件独立渲染、
+>       互不牵连。状态唯一所有者 = `extensionPanelSessionStore`，按「工作区::会话」分键，
+>       仅内存态（重启回到缺省排布）。
+>   13. **面板 `layout` 排布词表**（用户拍板的 5 种组合，仅适用于两个侧边轨槽位，其他槽位
+>       声明即拒载）：`stack`（缺省）可与其他插件并排；`exclusive` 必须独占该侧——同侧
+>       exclusive 部件同一时刻只显示一个。互斥不做递归推算：开一个 exclusive 部件时，同侧
+>       其他 exclusive 部件**直接置为关闭**；初始被顶掉的部件同样归一化为关闭状态。
+>       「只有左轨 → 1/2」「只有右轨 → 3/4」「左右都 exclusive → 5」。
+>   14. **开关两层持久化**（用户拍板）：存储改为「全局基线 `global` + 会话覆盖 `sessions`」，
+>       localStorage 持久化（`zcode-extension-panel-switches`）。
+>       - **全局覆盖所有槽位**：在「设置 → 扩展插件 → 插件详情 → 界面部件」
+>         （`ExtensionPluginPartsSettings`）编辑该插件的**全部**界面面板开关；非会话区槽位由
+>         `useExtensionPanels` 在投影层直接过滤，所有容器无需逐个接入即生效。
+>       - **会话层只管会话区三槽位**（左右轨 / 输入框气泡）：Dock 的操作写会话层，会话一经
+>         动过就整体优先于全局，悬停面板提供「恢复跟随全局」。
+>       - 独占归一化写当前生效层（不让未动过的会话凭空分叉）；已不存在的部件记录
+>         （卸载 / 改名残留）在 Dock 挂载时按「所有启用插件的全部面板」清理。
+>         第 12 条「仅内存态」作废。
+>   15. **插件 logo**（清单 `ui.logo`，用户拍板：Dock 图标位展示）：插件根内的图片相对路径
+>       （png / svg / jpg / jpeg / gif / webp / ico），经面板资源同一通道取图
+>       （`plugins/panelAsset/get` → Blob URL，不直连网络）。Dock 图标位与部件面板标题行优先
+>       显示 logo，未声明 / 加载失败 / 未取到时回退宿主内置图标（`ui.panels[].icon`）。
+>       非法 logo（越界、非图片、非字符串）只丢 logo 并告警，不影响面板挂载。
+>   16. **新建任务页独立槽位**（用户拍板：不同位置可以是不同功能，不再靠 scope 共用面板）：
+>       新增 `draft-capsule`（问候语下方，与「编排任务」标识**同排**同配方的胶囊——修复此前
+>       分属两个容器上下堆叠）与 `draft-shortcut`（输入框下方，与「周报总结 / PPT 制作」等
+>       官方快捷入口同配方、排在其下方一行）。两者点击弹小窗，仅受全局开关控制。
+>       `composer-strip` 从此**仅会话内**（宿主在 sessionId 为空时不渲染）。
+>       三种触发器外观由通用入口 `ExtensionPopoverEntry` 提供（status-capsule / draft-capsule /
+>       draft-shortcut），共用同一个沙箱小窗。注册表现为 13 个槽位。
+>   17. **导航区分隔线的高度记忆**（用户反馈「不要默认全展开，拖到哪记到哪」）：
+>       - 换存储键 = 抹掉用户拖好的位置（v2 → v3 时发生过）。今后调上下界 / 步长**不换键**；
+>         读取时依次回退旧版键（v2 → 无后缀），任何正数都认，只兜底下界。
+>       - 视口上限不再用 JS 读 `innerHeight`：首帧视口可能未就绪且其后变化不触发重渲染，
+>         JS 算出的上限会卡在首帧值并把记忆值永久裁小（实测 540 → 240）。上限改由 CSS
+>         `max-height: max(240px, 60vh)` 实时套用，记忆值始终是用户拖出来的原值。
+
+## 背景与问题
+
+区块 1 之后，`manifest.ui.panels[]` 已被解析与枚举（设置「扩展插件」分区可展示），但没有任何
+运行时效果；区块 2 的工具已可被模型调用。本区块回答七个问题：
+
+1. 面板内容（插件自带的 HTML 文档）以什么形态隔离加载，桌面与 Web / 手机 Web 各是什么方案；
+2. 挂载点（插件面板能出现在宿主的哪些位置）如何治理，v1 落地哪几个槽位；
+3. 面板与宿主之间的消息桥是什么协议，v1 开放哪些能力；
+4. UI 权限词表是什么，与消息桥能力如何映射，越权怎么处置；
+5. 面板加载超时与失败隔离怎么做——区块 2 验证会话的高危教训（模块顶层死循环冻住整个
+   app-server、野回调击穿进程）**绝不能在面板链路重演**；
+6. 首个验收素材 note-kit 的 `notes-panel` 如何走通全链路；
+7. `CONTEXT.md` 需要增删哪些术语。
+
+### 沙箱现状核实结论（动手前调查，2026-12-03）
+
+现有 `<webview>` / webview 相关加固**均为「受信任内容」设计，不能直接当作插件面板沙箱**：
+
+- 主窗口 webPreferences **禁用 webviewTag**（`packages/desktop/src/main/desktopCommandHandlers.ts:363`
+  附近，`contextIsolation: true, sandbox: true`）；内置浏览器 tab 场景由宿主重开
+  `webviewTag: true` 并在 `will-attach-webview` 里硬化（`desktopWindowChrome.ts:640` 起：
+  固定 preload、`contextIsolation/nodeIntegration/sandbox`、删 `disablewebsecurity/allowpopups`、
+  协议白名单 `isAllowedEmbeddedBrowserUrl`——但白名单只校验**协议**不校验来源身份）。
+- `will-attach-webview` 的防线建立在「能向宿主窗口 DOM 插入 `<webview>` 的页面是可信的」
+  这个前提上。插件面板是**不可信内容**，若为它重开 webviewTag，任何宿主页 XSS 都能创建
+  guest，攻击面不增反减。
+- `<webview>` guest 与宿主 renderer 同属一个 Chromium 进程（webview 不做进程级隔离），
+  恶意 / 卡死页面会拖垮宿主 renderer——正是本区块要消灭的风险形态。
+- `CodingPlanEmbeddedWebviewDialog.tsx` 的错误兜底（`did-fail-load` 主 frame 才报错、
+  `render-process-gone` 进错误态）是**信任官网**前提下的体验兜底，同样不构成安全边界。
+
+**结论：不够。** 面板沙箱必须是独立方案，见 U3-1 / U3-2。
+
+## 产品规则
+
+### A. 沙箱与加载
+
+U3-1. **沙箱形态 = `<iframe>`，桌面走站点隔离，Web 走属性沙箱；不用 `<webview>`。** - **桌面**：宿主 renderer 创建 `<iframe sandbox="allow-scripts allow-forms">`，面板内容经
+**授权文件协议 `zcode-ext-panel://`** 加载。该 scheme 以
+`registerSchemesAsPrivileged` 声明 `standard + secure`（参照
+`packages/desktop/src/main/localMediaPreviewProtocol.ts` 的模式），构成独立 site，
+Chromium 站点隔离将其放进独立 renderer 进程——面板卡死只冻该进程，崩溃只影响该面板，
+宿主 UI 不受牵连。**实现时必须实证**：桌面加载面板后用 OS 进程清单确认面板在独立
+renderer 进程；若站点隔离对 custom scheme iframe 不生效，回退方案为每面板独立
+`WebContentsView`（可推翻决策 11）。
+
+- **Web / 手机 Web**：宿主 renderer 创建
+  `<iframe sandbox="allow-scripts allow-forms">`（**不给** `allow-same-origin` /
+  `allow-top-navigation` / `allow-popups`），面板资产经 RPC 取回后以 Blob URL 加载。
+  此形态无进程隔离，是同源应用嵌不可信内容的业界标准属性级沙箱；面板拿不到宿主任何
+  对象（`parent` 可达面被 sandbox 清空，`window.zcode` 不可见）。
+- 主窗口 webviewTag 保持禁用，不为面板重开（见背景节核实结论）。
+- **选 iframe 不选 webview 的理由**：① webview 需要宿主重开 webviewTag，扩大攻击面；
+  ② webview guest 与宿主同进程，隔离性反而不如站点隔离的 iframe；③ 面板是静态
+  HTML/JS/CSS，不需要 Node 互操作或 Electron 特权 API；④ 手机 Web 没有 webview 对应物，
+  iframe 方案双端同构。
+
+U3-2. **面板加载必须有超时与失败隔离，失败绝不阻塞宿主**（区块 2 高危教训的结构性对冲）：
+
+- 挂载动作是纯异步副作用，宿主任何代码路径**不得**同步等待面板就绪；不存在「面板没
+  ready 就锁住某个服务」的窗口。
+- 加载握手：iframe 挂载后宿主启动计时，面板经桥发出第一条 `ready`（U3-10）即视为加载
+  成功；**超时 10s** 未 ready → 容器进入「加载失败」占位（插件名 + 重试 + 到扩展插件
+  分区卸载的指引），销毁 iframe。占位与销毁不影响宿主其它区域。
+- 运行期无响应：桥上每条请求都有独立超时（U3-12），面板死循环 → 面板进程冻结 → 宿主
+  按请求超时显示「面板无响应」占位（附手动重载按钮，重建 iframe）；宿主 UI 本体不受影响。
+- 桌面 iframe 所在 renderer 进程崩溃（OOPIF 崩溃宿主拿不到事件）：**不做自动重建**，
+  靠请求超时判无响应 + 手动重载兜底（可推翻决策 7）。
+- **服务端边界**：面板是纯前端资源，agent / app-server 进程在本区块**不加载任何面板
+  代码**；区块 2「模块顶层死循环冻住 session/create」的故障面不在本链路。此边界写明
+  是为了防止实现时把面板逻辑误挂到服务端。
+
+U3-3. **面板内容源与资源边界**：
+
+- **桌面**：新增授权文件协议 `zcode-ext-panel://panel/<pluginName>/<插件根内相对路径>`。
+  打开面板前，宿主经 `IPlatformService` 新命令向 main 注册授权
+  `{ pluginName → rootPath }`（TTL 30 分钟，参照 localMediaPreview 的授权 registry 模式）；
+  协议 handler 只服务已授权插件，路径经 realpath 解析后必须落在 `rootPath` 内（越界拒绝），
+  MIME 按扩展名白名单（html / js / css / png / jpg / svg / woff / woff2 / json），单资源
+  上限 2 MB。`pluginName` 来自清单 name（区块 1 已过 `PLUGIN_NAME_PATTERN`，天然无路径
+  穿越）。协议响应附带 CSP 头（见下）。
+- **Web**：新协议方法 `plugins/panelAsset/get`（params：`workspace` + `pluginId` +
+  `path`，result：`contentBase64` + `mime`），服务端做与桌面 handler 同一套校验
+  （插件根内 resolveInside、MIME 白名单、2 MB 上限）；renderer 组装 Blob URL 作为 iframe src。
+- **CSP（桌面协议响应头）**：
+  `default-src zcode-ext-panel:; script-src zcode-ext-panel: 'unsafe-inline';
+style-src zcode-ext-panel: 'unsafe-inline'; img-src zcode-ext-panel: data: blob:;
+font-src zcode-ext-panel: data:; connect-src 'none'; frame-src 'none';
+object-src 'none'; base-uri 'none'`。
+- **v1 面板无网络直连**（`connect-src 'none'`）：面板需要网络数据必须走桥的
+  `tool/invoke`（本插件声明了 `net` 权限的工具）。写明这是能力边界而非疏漏。
+- iframe `sandbox` **不给** `allow-same-origin`：面板是 opaque origin，读不到宿主
+  localStorage / IndexedDB / DOM。面板自身持久化走桥 `plugin-data` 能力（U3-11）。
+
+### B. 挂载点治理
+
+U3-4. **挂载点是宿主声明、插件引用的通用资源**（P15 落地）。宿主维护唯一常量表
+`EXTENSION_PANEL_MOUNT_POINTS`（contracts 导出），每项声明
+`{ id, surfaces, container, lifecycle }`；插件清单 `location` 只能引用表内 id（区块 1 校验
+升级为按此表判定，未知 location 的面板条目拒绝）。**新增槽位 = 扩枚举 + 新增一个宿主容器
+组件**，清单结构、既有插件、桥协议零改动——直接落实用户「包括但不局限于」的要求。
+宿主渲染按「启用插件 × location」投影生成槽位内容，**禁止任何按插件 id 的分支**。
+
+U3-5. **挂载点总表（v1 声明 6 个，落地 4 个）**：
+
+| id                  | 位置                                      | v1      | 理由                                                                                                          |
+| ------------------- | ----------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `side-pane`         | 任务窗口右缘 Side Pane                    | ✅ 落地 | 容器体系现成（`workspaceSidePane.ts` tab union + 渲染路由）；清单已声明；是验证沙箱+桥的正确首载体            |
+| `settings-section`  | 设置「扩展插件」分区详情内嵌卡            | ✅ 落地 | 区块 1 已铺好分区；详情展开挂载、收起卸载，成本极低                                                           |
+| `sidebar-item`      | 左侧主导航条目（点击进插件全页面板）      | ✅ 落地 | 用户点名首位（主导航入口/整页诉求）；条目投影 + 一个全屏面板宿主，复用同一容器组件                            |
+| `composer-strip`    | 会话输入区上/下方条带                     | ✅ 落地 | 高度受限的单横带，实现成本低，插件高频诉求位                                                                  |
+| `header-action`     | 头部动作按钮区的小图标按钮（第 2 版新增） | ✅ 落地 | 用户圈选位；图标用宿主内置词表声明式选择，点击统一开插件全页面板，上限 5 个                                   |
+| `top-bar-strip`     | 顶部栏条带                                | ⏸ 推迟  | 条带形态仍推迟；其用户诉求由 `header-action` 承接                                                             |
+| `session-left-rail` | 会话区域左缘竖条                          | ⏸ 推迟  | 会话左缘目前无容器概念，需动 workbench 布局树（`paneLayoutTree`）与 Side Pane 的左右关系，桌面/手机布局差异大 |
+
+    推迟 ≠ 不做：v1 跑稳后按同一枚举扩槽位、加容器组件即可（给区块 4 / 后续版本预留）。
+
+U3-6. **槽位容器约束**：
+
+| 槽位                        | 初始尺寸 / 约束                                                                                                                                                                                            | 生命周期                                                                               | 手机 Web 形态                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------- |
+| `side-pane`                 | 复用 Side Pane 宽度与拖拽调宽；无独立 resize API                                                                                                                                                           | tab 打开挂载，关闭销毁；与现有 tab 并列排序（扩展 tab 排原生 tab 之后）；v1 无后台保活 | 抽屉 / 底 sheet（沿用现有移动抽屉语义） |
+| `settings-section`          | 详情卡内嵌，高度自适应（上限视口 60%）                                                                                                                                                                     | 详情展开挂载，收起卸载                                                                 | 分区详情同构                            |
+| `sidebar-item`              | 全屏面板宿主（导航区右侧主区域），v1 复用容器不做布局树深集成                                                                                                                                              | 进入挂载，离开卸载                                                                     | 单列全页                                |
+| `composer-strip`            | **气泡 + 小窗（交互终版）**：与状态胶囊同排同配方（rounded-full 胶囊），图标 = 清单 `icon` 词表；点击弹 Popover 小窗（320×288），窗内挂沙箱面板容器（同轨的消息桥），关闭即卸载；行宽不足时 label 最先折叠 | 无面板常驻态（点击临时开小窗）                                                         | 输入框上方胶囊                          |
+| `top-bar-strip`（预留）     | 标题栏下方细条带                                                                                                                                                                                           | 会话级                                                                                 | 无（不投影）                            |
+| `session-left-rail`（预留） | 固定宽竖条                                                                                                                                                                                                 | 会话级                                                                                 | 无（不投影）                            |
+
+U3-7. **启停 / 卸载对已挂载面板立即生效**（**有意区别于区块 2 工具的冷应用**）：
+停用或卸载插件 → 已挂载的该插件 iframe **立即销毁**、槽位条目消失；启用 → 下次打开该
+槽位时出现（不热插已挂载容器）。理由：工具冷应用是因为注册表重建成本高、会话内模型
+已引用的工具面不宜突变；而面板是用户眼前的活跃 UI，「停用了还在显示」会被理解为
+停用失败，且 iframe 销毁零成本。 卸载（删目录）时若面板挂载 → 销毁 + 提示。
+
+U3-8. **同槽位多插件**：以并列条目 / 卡片承载（side-pane 复用 tab、sidebar 并列条目、
+设置详情并列卡片、composer-strip 并列胶囊）。多插件无数量硬限，仅受槽位容器约束
+（composer-strip 超限折叠）。
+
+### C. 消息桥（Panel Bridge）
+
+U3-9. **唯一通道 = 定向 MessagePort（结构性防伪），宿主 UI 层实现，main 进程零新增 IPC**：
+
+- 宿主 renderer 在挂载面板时 `new MessageChannel()`：`port1` 经
+  `iframe.contentWindow.postMessage(..., [port1])` 转交给面板（Chromium 支持跨进程
+  port 转交，桌面 OOPIF / Web 同构）；`port2` 留在宿主侧桥。
+- **身份绑定发放时刻**：端口按 `(pluginId, panelId)` 发放，宿主桥收到消息时按端口所属
+  注册条目取身份，**不信任消息体内自报的 pluginId**。伪造者拿不到 port，无通道可言；
+  这比「postMessage + origin 白名单」严谨（sandbox iframe 的 `event.origin` 是
+  `"null"`，源校验本就不可靠）。
+- port 转交的 `targetOrigin`：桌面用 `zcode-ext-panel://` 精确匹配；Web 端面板是
+  opaque origin，用 `'*'`（目标窗口由 `contentWindow` 调用对象本身限定，不引入第三方面）。
+- 桌面 / Web 桥协议完全同构；两端差异只在面板内容源（U3-3）。
+
+U3-10. **握手与消息帧**（schema 定义于 `packages/shared/src/plugin-panel-protocol.ts`，
+Zod 校验，宿主侧校验全部入站消息）：
+
+    ```
+    宿主 → 面板（挂载时）：     MessageChannel port 转交
+    面板 → 宿主（首条）：       { kind: "ready", protocolVersion }
+    宿主 → 面板（握手应答）：   { kind: "host-info", protocolVersion, capabilities,
+                                 theme, locale, context }
+    面板 → 宿主（请求）：       { kind: "request", id, method, params }
+    宿主 → 面板（响应）：       { kind: "response", id, ok, result? , error?: { code, message } }
+    宿主 → 面板（事件推送）：   { kind: "event", event: "theme-changed" | "locale-changed"
+                                 | "capabilities-changed", payload }
+    ```
+
+    `protocolVersion` 不一致 → 宿主回 error，面板自行降级或提示（协议常量
+    `PLUGIN_PANEL_PROTOCOL_VERSION` 导出，双端 import 同一常量）。
+
+U3-11. **v1 能力面（每条能力对应一个权限，见 U3-14）**：
+
+| method                                | 方向      | 说明                                                                                                                                                                                                                                                                       |
+| ------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `tool/invoke`                         | 面板→宿主 | 调用**本插件**已声明且启用的扩展工具。宿主按端口身份把面板传的裸工具名解析为 `ext__<pluginName>__<tool>`，走与模型调用完全相同的 RPC 会话链路（executor → 权限确认（needsApproval 恒 true，弹窗）→ 工具执行）；跨插件工具、未知工具 → error `tool-not-found`。缺省超时 60s |
+| `plugin-data/get` / `plugin-data/set` | 面板→宿主 | 服务端插件 dataPath 下 `ui-panel.json`（单文件 JSON，总量 ≤ 64 KB）读写。新协议方法 `plugins/panelData/get                                                                                                                                                                 | set`；这是 v1 面板的唯一持久化 |
+| `host/context`                        | 面板→宿主 | 基础部分（`locale` / `theme` / `capabilities` / `sessionId`）免权限；`workspaceRoot` / `workingDirectory` 需 `workspace-context` 权限，未授权时这两个字段省略。**不含**账号、凭据、日志路径等敏感字段                                                                      |
+| `host/close-panel`                    | 面板→宿主 | 关闭自身面板（side-pane 关 tab、其它槽位卸载自身）                                                                                                                                                                                                                         |
+| `host/resize-panel`                   | 面板→宿主 | 在槽位容器约束内调整自身尺寸（v1 仅 side-pane 调宽生效）                                                                                                                                                                                                                   |
+| `host/open-external`                  | 面板→宿主 | 打开外链：仅 `http:` / `https:`，经 `IPlatformService.openExternal`；其它协议拒绝                                                                                                                                                                                          |
+
+    事件推送：主题切换 → `theme-changed`（附新 CSS 变量快照）；语言切换 → `locale-changed`；
+    插件工具启停导致能力面变化 → `capabilities-changed`。
+
+U3-12. **校验、频控与超时**：入站消息 Zod 校验，非法 → 拒绝 + 运行时日志（不入
+PluginDiagnostic 持久层）；每端口并发在途请求上限 8，超出直接 error；每条请求宿主侧
+60s 超时（`tool/invoke` 以工具自身 `timeoutMs`（≤300s）为准）；iframe 卸载即
+`port.close()`，在途请求全部 reject、残留消息丢弃。
+
+### D. UI 权限词表
+
+U3-13. **独立于区块 2 工具词表**（区块 1 预留），五项，kebab-case：
+
+| 权限                | 授予的桥能力                                             |
+| ------------------- | -------------------------------------------------------- |
+| `tools`             | `tool/invoke`                                            |
+| `plugin-data`       | `plugin-data/get`、`plugin-data/set`                     |
+| `open-external`     | `host/open-external`                                     |
+| `panel-control`     | `host/close-panel`、`host/resize-panel`                  |
+| `workspace-context` | `host/context` 中的 `workspaceRoot` / `workingDirectory` |
+
+    能力白名单 = 声明权限 ∩ 运行时可用能力，经 `host-info.capabilities` 下发；面板必须按
+    capabilities 自适应（未授予能力的方法收到 `capability-denied`）。
+
+U3-14. **词表裁决（与区块 2 两条有意差异，理由写明）**：
+
+- **词表外权限 → 拒载该面板 + `plugin_ui_permission_unknown` warning**（对齐区块 2 的
+  条目隔离：同插件其余面板照常）。拒载而非降级：逼插件作者修正声明，诊断清晰。
+- **未声明 `permissions` → 桥能力面为空**（纯展示面板）。与工具侧「未知能力按
+  system/medium 保守档标注」不同：UI 权限授予的是宿主 API 通道而非风险标注，不声明
+  = 不需要通道，直接不发端口能力，天然最小暴露。
+- 清单校验阶段（区块 1）只管 kebab-case 格式；词表裁决在挂载运行时阶段，职责不合并。
+
+U3-15. **越权处置**：面板调用未授予能力 → error `capability-denied` 返回给面板 + 宿主
+warn 日志；**不自动卸载面板**（误用与攻击难分，卸载过激；v1 不做自动熔断，可推翻
+决策 7）。用户侧可见的处置入口是设置分区的启停 / 卸载。
+
+### E. 布局与体验
+
+U3-16. **DESIGN.md 对齐**：挂载点容器 chrome（tab、卡片、条带、条目）全部复用宿主组件与
+token（`text-ui-*` 字号、语义色、radius、焦点样式）；面板**内部**内容由插件自绘。
+宿主把当前主题的 CSS 变量快照随 `host-info` / `theme-changed` 推送给面板（跨进程
+CSS 变量无法直接继承，快照推送是最简方案），让插件面板尽量随明暗主题；宿主容器自身
+严格走主题系统，四主题（System / Zai Light / Zai Dark / 变体）均需目验。
+U3-17. **国际化**：容器 chrome 文案走宿主 i18n（新增键）；面板标题按
+`titleI18n[locale] ?? title`（区块 1 清单字段）解析；面板内容语言由插件自理
+（宿主经握手推送 locale）。
+U3-18. **双端**：桌面与手机 Web 均为验收端（U3-8 每槽位的移动形态）；触控目标、滚动、
+安全区遵守 DESIGN.md 响应式规则；E2E 覆盖两端。
+
+## 状态所有者
+
+| 状态                                     | 所有者                                                  | 备注                                                                         |
+| ---------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------- | ---- |
+| 面板声明真相                             | manifest（区块 1 校验写回）                             | `PluginMetadata.ui` 投影经现有 `plugins/list` 通路下发（本区块新增投影字段） |
+| 挂载点注册表                             | `EXTENSION_PANEL_MOUNT_POINTS`（contracts 常量）        | 宿主渲染与清单校验共同引用                                                   |
+| 已挂载面板实例（iframe / port 生命周期） | `extensionPanelStore`（Zustand，packages/ui/src/store） | UI 侧唯一收口；区块 4 热应用只动这里                                         |
+| 桥协议                                   | `packages/shared/src/plugin-panel-protocol.ts`          | schema + 常量 + 类型，双端同构                                               |
+| 面板数据                                 | 服务端 RPC（插件 dataPath）                             | `plugins/panelData/get                                                       | set` |
+| 权限授予集合                             | 运行时从 manifest 推导                                  | 不落盘，无独立持久状态                                                       |
+| 桌面内容源授权                           | main 授权 registry（TTL）                               | 经 `IPlatformService` 命令注册，参照 media preview 模式                      |
+
+## 接口
+
+### contracts（`src/plugins/index.ts` 增补）
+
+```ts
+export const EXTENSION_UI_PERMISSIONS = [
+  "tools", "plugin-data", "open-external", "panel-control", "workspace-context",
+] as const;
+export type ExtensionUiPermission = (typeof EXTENSION_UI_PERMISSIONS)[number];
+
+export interface ExtensionPanelMountPoint {
+  id: string;                 // = 清单 location 的合法取值
+  surfaces: ("desktop" | "web-mobile")[];
+  lifecycle: "tab" | "detail" | "page" | "strip";
+}
+export const EXTENSION_PANEL_MOUNT_POINTS = [
+  { id: "side-pane", ... }, { id: "settings-section", ... },
+  { id: "sidebar-item", ... }, { id: "composer-strip", ... },
+  { id: "top-bar-strip", ... }, { id: "session-left-rail", ... },
+] as const;
+
+// PluginMetadata 新增投影（经 plugins/list 下发）：
+export interface PluginUiPanelsProjection {
+  panels: Array<{ id: string; title: string; titleI18n?: Record<string, string>;
+                  location: string; permissions: readonly ExtensionUiPermission[] }>;
+}
+```
+
+清单校验升级（adapters，区块 1 代码的一处改动）：面板 `location` 改按
+`EXTENSION_PANEL_MOUNT_POINTS` 判定；未知值 → `plugin_ui_panel_declaration_invalid`。
+
+### shared（`src/plugin-panel-protocol.ts`，新建）
+
+```ts
+export const PLUGIN_PANEL_PROTOCOL_VERSION = 1;
+// 桥消息帧类型 + Zod schema（U3-10 五种 kind）
+// 能力方法常量：PANEL_METHOD_TOOL_INVOKE = "tool/invoke" 等
+```
+
+### 协议（`packages/shared/src/zcode-protocol/index.ts` 新增方法）
+
+| 方法                     | params                            | result                                    |
+| ------------------------ | --------------------------------- | ----------------------------------------- |
+| `plugins/panelAsset/get` | `workspace, pluginId, path`       | `contentBase64, mime`（Web 端面板内容源） |
+| `plugins/panelData/get`  | `workspace, pluginId, key`        | `value`                                   |
+| `plugins/panelData/set`  | `workspace, pluginId, key, value` | `ok`（超 64 KB 总量 → error）             |
+
+### ui（packages/ui/src）
+
+| 项                                                              | 位置                                                                        |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 面板容器（iframe + 超时 + 失败占位 + port 握手 + 主题快照注入） | `extensionPanels/ExtensionPanelContainer.tsx`（新建）                       |
+| 宿主侧桥（身份绑定、schema 校验、能力分发、RPC 转接）           | `extensionPanels/extensionPanelBridge.ts`（新建）                           |
+| 已挂载面板与槽位映射 store                                      | `store/extensionPanelStore.ts`（新建）                                      |
+| 面板枚举 / 挂载 / 卸载 hook                                     | `hooks/useExtensionPanels.ts`（新建，经 useServices 访问服务）              |
+| side-pane tab 类型扩展                                          | `lib/workspaceSidePane.ts` union 增 `ExtensionSidePaneTab` + 渲染路由       |
+| 设置详情内嵌面板卡                                              | `settings/ExtensionsSection.tsx` 详情区接入容器                             |
+| 侧边栏条目 + 全屏面板宿主                                       | `WorkspaceSidebar.tsx` 投影 + `extensionPanels/ExtensionPanelPage.tsx`      |
+| 输入区条带容器                                                  | `v4/ConversationComposer` 上方 `extensionPanels/ExtensionComposerStrip.tsx` |
+
+### desktop（packages/desktop/src/main）
+
+| 项                                                                                   | 位置                                                                          |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `zcode-ext-panel://` 协议注册（app ready 前 `registerSchemesAsPrivileged`）+ handler | `desktopExtensionPanelProtocol.ts`（新建，参照 localMediaPreviewProtocol.ts） |
+| 面板源授权命令（DesktopCommandIds 增 `authorize-extension-panel-source`）            | `desktopMainIpcPlatform.ts` + `desktopCommandHandlers.ts`                     |
+
+main 不新增其它 IPC：桥全程在 renderer 层（U3-9）。
+
+## 消息时序图
+
+```
+启用插件（设置「扩展插件」分区，区块 1 语义）
+  → plugins/list 投影 ui.panels → 各槽位容器按 location 枚举条目
+
+用户打开面板（侧边栏条目 / Side Pane tab / 设置详情卡 / 输入区条带）
+  ├─ 桌面: IPlatformService.authorizeExtensionPanelSource(pluginName, rootPath)
+  │         → main 授权 registry（TTL 30min）
+  │         iframe src = zcode-ext-panel://panel/<pluginName>/<entry>
+  └─ Web:   RPC plugins/panelAsset/get → Blob URL → iframe src（sandbox）
+  宿主 new MessageChannel
+    port1 → iframe.contentWindow.postMessage（定向转交）
+  面板 → 宿主  { ready, protocolVersion }          （10s 超时 → 失败占位 + 销毁 iframe）
+  宿主 → 面板  { host-info, capabilities, theme, locale, context }
+  …双向 req/resp：
+    tool/invoke   → RPC 会话链路 → 权限确认弹窗 → ext__ 工具执行 → 结果回面板
+    plugin-data/* → plugins/panelData/*（服务端 dataPath）
+    越权 / 未知方法 → { ok:false, error:{ code:"capability-denied" | "tool-not-found" } }
+  主题 / 语言 / 能力变化 → { event: theme-changed | locale-changed | capabilities-changed }
+
+关闭面板 / 停用插件 / 卸载插件 → port.close() + iframe 销毁（立即生效，U3-7）
+```
+
+## 验收场景
+
+沙箱与失败隔离：
+
+1. 桌面启用 note-kit → side-pane 打开便签面板 → 10s 内 ready 渲染；OS 进程清单确认面板在
+   独立 renderer 进程（站点隔离实证，U3-1）；明暗主题切换 → 面板收到 theme-changed。
+   （验证素材升级：实现时给 `/tmp/zc-verify/note-kit/ui/panel.html` 补一段桥演示脚本——
+   声明 `plugin-data` / `tools` 权限、ready 握手、读写一条便签数据；素材仍在 /tmp，不进仓库。）
+2. 面板 HTML 写死循环 → 宿主 UI 不冻结；加载/请求按超时进入失败 / 无响应占位，可手动重载、
+   可关闭；同槽位其它插件面板不受影响。
+3. 面板脚本 `fetch("https://…")` → CSP 拒绝（桌面）；Web 端 sandbox iframe 同验拒绝。
+4. 面板脚本访问 `parent` / `window.zcode` / 宿主 DOM → 不可达（opaque origin）。
+5. 未声明 permissions 的面板 → 正常显示但能力面为空，任何 method 返回 `capability-denied`。
+6. 声明词表外权限 → 面板拒载 + `plugin_ui_permission_unknown` warning，其余面板照常。
+7. 越权：声明了 `tools` 但调 `host/open-external` → `capability-denied`。
+8. 停用插件 → 已挂载面板立即销毁、条目消失；重新启用 → 再次打开出现（不热插）。
+9. 卸载插件 → 面板销毁 + 设置分区不再列出。
+
+消息桥：
+
+10. `tool/invoke` 调本插件工具 → 权限确认弹窗 → 同意后工具结果回到面板；拒绝 → 面板收到 error。
+11. `tool/invoke` 传其它插件或未知的工具名 → `tool-not-found`。
+12. `plugin-data/set` → `plugin-data/get` 往返一致；写入超 64 KB 总量 → error。
+13. `host/open-external` 传 `file:` / `javascript:` → 拒绝；`https:` → 系统浏览器打开。
+14. 面板发非法 schema 消息 / 超并发上限 → 拒绝 + 日志，桥不崩。
+
+挂载点（桌面 + 手机 Web 两侧各验）：
+
+15. `side-pane`：扩展 tab 出现且标题按 `titleI18n` 显示，与原生 tab 共存、可排序可关闭；
+    关闭后 iframe 销毁（重开为全新面板）。
+16. `settings-section`：扩展插件分区详情展开出现面板卡，收起即卸载。
+17. `sidebar-item`：主导航出现插件条目（多插件并列），点击进入全页面板，返回后卸载。
+18. `composer-strip`：会话内出现条带，高度受限不挤压输入框；会话切换销毁重建。
+19. 手机 Web：side-pane 呈抽屉/底 sheet，其余三槽位按 U3-8 形态可用。
+20. 全部槽位在 Zai Light / Zai Dark 下目验无主题破相。
+
+回归：
+
+21. `pnpm typecheck`、`pnpm lint`、`pnpm architecture:check --changed` 如实通过；
+    `pnpm knip` 无新增孤儿导出；区块 1 / 2 全部单测继续全绿。
+22. app-server 级真实链路冒烟（`/tmp/zc-verify/smoke3.mjs` 可复跑 + 新增面板链路 CASE），
+    每步监控进程存活——面板加载超时 / 死循环素材注入后服务仍存活（呼应区块 2 教训）。
+23. 主窗口 webviewTag 仍禁用；内置浏览器（webview 加固）与 Coding Plan webview 行为不变。
+
+## 首个挂载验证素材
+
+note-kit 插件的 `notes-panel`（`/tmp/zc-verify/note-kit/ui/panel.html`，side-pane 声明已在
+清单）：实现完成后首个验收即用它走通场景 1–13；素材 HTML 由实现侧补桥演示脚本（仍在 /tmp，
+不进仓库），保持「验证素材不入库」的既有约定。
+
+## 给区块 4 预留的落点
+
+| 项                                                     | 在本 spec 之上接哪里                                                                                                                  |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 启停 / 卸载热应用                                      | `extensionPanelStore` 是 UI 侧唯一收口；「启用→槽位条目即时出现」「目录升级→授权 registry 刷新」只动 store 与授权 TTL，容器与桥零改动 |
+| 远程面板同步（plugin-sync 改造）                       | 面板挂载投影走 `plugins/list` 既有通路，远程同步只需同步 `enabledPlugins`，桥协议无需跨端变更                                         |
+| dataPath 清理                                          | `ui-panel.json` 单文件在插件 dataPath 下，卸载清理与区块 4 的 dataPath 清理同一处收口                                                 |
+| 扩槽位（top-bar-strip / session-left-rail 及未来更多） | 只扩 `EXTENSION_PANEL_MOUNT_POINTS` + 新容器组件；清单结构、桥协议、既有插件零改动                                                    |
+| 面板资产缓存与保活                                     | Web 端 Blob 重建策略、side-pane 后台保活语义（参照 browser tab 的 residency 模式）留待后续                                            |
+| 桌面站点隔离实证结论                                   | 验收场景 1 的进程隔离证据归档；不成立则触发可推翻决策 11 的回退                                                                       |
+
+## 术语（实现时同步改 CONTEXT.md）
+
+- 新增：**Extension Panel（扩展面板）**：扩展插件经 `ui.panels` 声明的界面面板，以沙箱
+  iframe 加载插件自带 HTML 文档，经 Panel Bridge 获得受控能力；桌面站点隔离进程、Web 属性
+  沙箱。_Avoid_：插件界面（含糊）、webview 面板（实现误导）、插件页面。
+- 新增：**Mount Point（挂载点）**：宿主声明的面板槽位通用资源（side-pane / settings-section /
+  sidebar-item / composer-strip，以及预留的 top-bar-strip / session-left-rail）；插件以清单
+  `location` 引用，新增槽位只扩枚举不改清单结构。_Avoid_：位置、插槽。
+- 新增：**Panel Bridge（面板消息桥）**：面板与宿主间唯一的定向 MessagePort 通道，身份绑定
+  发放时刻；能力面受 UI 权限词表约束。_Avoid_：IPC、postMessage 直连。
+- 修改：「Extension Declaration」条目补述——`ui` 段自区块 3 起接运行时（沙箱面板 + 消息桥），
+  不再只是声明语义。
+
+## 可推翻的默认决策（实现侧替用户定，不同意可改）
+
+| #   | 决策                                                         | 理由                                                   | 改动代价          |
+| --- | ------------------------------------------------------------ | ------------------------------------------------------ | ----------------- |
+| 1   | 沙箱 = iframe（桌面站点隔离），不用 webview                  | webview 需重开 webviewTag 扩攻击面、guest 与宿主同进程 | 容器组件一处      |
+| 2   | 桌面内容源 = custom scheme 授权协议，不用 file://            | file 源 opaque、无授权边界、可读任意 file: 子资源      | main 一协议文件   |
+| 3   | 桥 = MessageChannel 定向端口，不用 postMessage+origin 白名单 | port 结构性防伪；sandbox origin 为 "null" 不可靠       | 桥实现一处        |
+| 4   | UI 权限未声明 = 零能力面板，非高风险标注                     | UI 授的是 API 通道，不声明 = 不需要，零暴露最简        | 词表映射一处      |
+| 5   | 停用/卸载面板立即销毁，非冷应用                              | UI 是用户眼前活跃面，残留会被当停用失败；销毁零成本    | store 动作一处    |
+| 6   | `tool/invoke` 逐调用权限确认（与模型调用同门）               | 防面板成为绕过确认的后门；确认窗在用户眼前体验可接受   | 无（复用区块 2）  |
+| 7   | 崩溃 iframe 不自动重建，靠超时占位 + 手动重载；无自动熔断    | OOPIF 崩溃事件不可得；误用/攻击难分，卸载过激          | 未来可加          |
+| 8   | Web 端 Blob URL 加载，不做服务端静态 HTTP 路由               | 不动 server；与桌面共用 RPC 校验，两端同构             | panelAsset 一方法 |
+| 9   | 加载超时 10s / 请求超时 60s / 授权 TTL 30min                 | 与区块 2 缺省同量级；TTL 参照 media preview            | 常量一处          |
+| 10  | 主题 = CSS 变量快照推送，非实时继承                          | 跨进程 CSS 变量不能继承                                | 容器一处          |
+| 11  | 站点隔离实证不成立 → 回退每面板独立 WebContentsView          | 保留逃生门，不赌 Chromium 行为                         | 容器组件重写      |
+| 12  | v1 面板无网络直连（connect-src 'none'）                      | 需要网络走工具（net 权限），能力面最小                 | CSP 头一处        |
+
+## 待用户拍板项清单（批准本 spec 即视为全部确认，逐项可改）
+
+1. **v1 槽位取舍（最重要）**：建议落地 4 个——`side-pane`、`settings-section`、
+   `sidebar-item`、`composer-strip`；推迟 `top-bar-strip`（顶部栏）、`session-left-rail`
+   （会话左缘竖条）到 v1 跑稳后按同一枚举扩。是否接受推迟这两个？
+2. **sidebar-item 的「整页」形态**：v1 用全屏面板宿主复用容器组件，不做 workbench 布局树
+   深集成（不能与 Side Pane / 终端 frame 同时分屏）。是否接受？
+3. **UI 权限词表五项**：`tools` / `plugin-data` / `open-external` / `panel-control` /
+   `workspace-context`。确认或增删？
+4. 词表外权限 = 面板拒载 + warning（区块 2 对齐）。确认？
+5. 未声明 permissions = 零能力静态面板（比工具侧的保守标注更严）。确认？
+6. 面板启停 / 卸载**立即生效**（有意区别于区块 2 工具的冷应用）。确认？
+7. `tool/invoke` 逐调用权限确认弹窗（面板调用与模型调用同门，无免确认通道）。确认？
+8. v1 无面板后台保活：side-pane 关 tab 即销毁，插件状态靠 `plugin-data` 自存。确认？
+9. Web / 手机 Web 端接受属性级 sandbox（无进程隔离）；桌面独立源站点隔离。确认？
+10. v1 面板无网络直连，网络数据必须走本插件工具。确认？
+11. 加载超时 10s、请求超时 60s。确认数值？

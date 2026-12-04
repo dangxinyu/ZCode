@@ -38,6 +38,17 @@ _Avoid_: 把商店 listing 元数据称作组件
 
 ### 展示元数据
 
+**Extension Panel（扩展面板）**:
+扩展插件经 `ui.panels` 声明的界面面板：沙箱 iframe 加载插件自带 HTML 文档，经 Panel Bridge 获得受控能力；桌面走 `zcode-ext-panel://` 授权协议（站点隔离独立进程），Web 端走 `plugins/panelAsset/get`（属性级沙箱）。加载超时/失败只影响面板占位，不阻塞宿主。_Avoid_: 插件界面（含糊）、webview 面板（实现误导）、插件页面。
+
+**Mount Point（挂载点）**:
+宿主声明的面板槽位通用资源（`shared EXTENSION_PANEL_MOUNT_POINTS`，11 个）：side-pane / settings-section / sidebar-item / header-action / composer-strip / settings-nav-item / sidebar-top-action / sidebar-bottom-action / session-left-rail / session-right-rail，以及仅占位的 top-bar-strip。插件以清单 `location` 引用；新增槽位只扩枚举 + 宿主容器组件，禁止按插件 id 硬编码位置。图标入口槽位（sidebar-item / header-action）以清单 `icon` 声明宿主内置图标（`EXTENSION_PANEL_ICONS`，词表外回退）。_Avoid_: 位置、插槽。
+
+**Panel Bridge（面板消息桥）**:
+面板与宿主间唯一的定向 MessagePort 通道（`plugin-panel-protocol`）：身份绑定端口发放时刻，消息体自报身份不信任；能力面受 UI 权限词表（tools / plugin-data / open-external / panel-control / workspace-context）约束，逐消息 Zod 校验 + 超时 + 频控。_Avoid_: IPC、postMessage 直连。
+
+### 展示元数据
+
 **Store Listing（listing 元数据）**:
 目录条目携带的展示性元数据：显示名、icon、分类、开发者、链接。仅用于展示（名称 / 图标 join），不影响插件功能与安装行为；来源只剩官方 bundled seed 目录。
 _Avoid_: 插件元数据（含糊，可能指 manifest）

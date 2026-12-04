@@ -8,7 +8,16 @@ import {
   zcodePluginsUninstallParamsSchema,
   zcodePluginsValidateParamsSchema,
   zcodePluginsDescribeParamsSchema,
+  zcodePluginsPanelAssetGetParamsSchema,
+  zcodePluginsPanelAssetGetResultSchema,
+  zcodePluginsPanelDataGetParamsSchema,
+  zcodePluginsPanelDataGetResultSchema,
+  zcodePluginsPanelDataSetParamsSchema,
+  zcodePluginsPanelDataSetResultSchema,
   zcodePluginsRestoreBuiltinParamsSchema,
+  resolvePanelAssetMime,
+  PLUGIN_PANEL_ASSET_MAX_BYTES,
+  PLUGIN_PANEL_DATA_MAX_BYTES,
   type ZCodeAvailablePluginSummary,
   type ZCodeInstalledPluginSummary,
   type ZCodePluginComponentGroup,
@@ -19,6 +28,9 @@ import {
   type ZCodePluginsInstallResult,
   type ZCodePluginsListResult,
   type ZCodePluginsOverviewResult,
+  type ZCodePluginsPanelAssetGetResult,
+  type ZCodePluginsPanelDataGetResult,
+  type ZCodePluginsPanelDataSetResult,
   type ZCodePluginsRestoreBuiltinResult,
   type ZCodePluginsSetEnabledResult,
   type ZCodePluginsUninstallResult,
@@ -40,8 +52,10 @@ import {
   discoverNodePluginsSync,
   installExtensionPluginRoot,
   listInstalledPluginRecords,
+  resolveInside,
 } from "@zcode/adapters/plugins";
-import { resolve as resolvePathNative } from "node:path";
+import { resolve as resolvePathNative, join, sep } from "node:path";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { withPluginStorageLock } from "../lib/plugin-storage-lock.js";
 import { getCliStorageRoot, getPluginStorageRoot } from "../app/paths.js";
 import { resolveOfficialPluginHostMcpServerNames } from "../app/official-plugin-definitions.js";
@@ -88,6 +102,25 @@ function toPluginInfo(plugin: PluginMetadata, configResult?: ConfigResult): ZCod
     declaredMcpServerNames: plugin.declaredMcpServerNames,
     mcpServerNames: plugin.mcpServerNames,
     ...(hostMcpServerNames.length > 0 ? { hostMcpServerNames } : {}),
+    // 区块 3：ui 声明段投影随 list 下发；沙箱挂载与桥能力裁决在 UI 宿主（spec U3-14）。
+    ...(plugin.ui
+      ? {
+          ui: {
+            panels: plugin.ui.panels.map((panel) => ({
+              id: panel.id,
+              title: panel.title,
+              location: panel.location,
+              entry: panel.entry,
+              ...(panel.icon !== undefined ? { icon: panel.icon } : {}),
+              ...(panel.scope !== undefined ? { scope: panel.scope } : {}),
+              ...(panel.layout !== undefined ? { layout: panel.layout } : {}),
+              ...(panel.titleI18n ? { titleI18n: panel.titleI18n } : {}),
+              ...(panel.permissions ? { permissions: [...panel.permissions] } : {}),
+            })),
+            ...(plugin.ui.logo ? { logo: plugin.ui.logo } : {}),
+          },
+        }
+      : {}),
     hookDetails: plugin.hookDetails,
     rootPath: plugin.rootPath,
     ...(plugin.userConfig ? { userConfig: plugin.userConfig } : {}),
@@ -494,4 +527,144 @@ function resolvePluginStorageRoot(workingDirectory: string): string {
   const config = createConfig({ workingDirectory });
   const storageRoot = resolvePath(config.config.storage.dir);
   return getPluginStorageRoot(getCliStorageRoot(storageRoot));
+}
+
+// ── 区块 3：扩展面板（沙箱内容源与面板数据，spec: packages/ui/specs/plugin-ui-sandbox.md）──
+
+/**
+ * 面板运行时的插件资格裁决（单点，U3-1 / P9 同源边界）：只有 `source === "extension"`
+ * 且启用的插件能取得面板资产与面板数据；官方 / 存量插件的 `ui` 声明只展示不接入。
+ */
+async function resolvePanelRuntimePlugin(
+  context: ZCodeProtocolAgentServerContext,
+  workspacePath: string,
+  pluginId: string,
+): Promise<PluginMetadata> {
+  const configResult = createPluginConfigView(context, workspacePath, undefined);
+  const outcome = resolveZCodePlugins({
+    configResult,
+    logger: context.logger,
+    workingDirectory: workspacePath,
+  });
+  const plugin = outcome.plugins.find((candidate) => candidate.id === pluginId);
+  if (!plugin || plugin.source !== "extension" || !plugin.enabled) {
+    throw new Error(`Extension panel plugin is not enabled: ${pluginId}`);
+  }
+  return plugin;
+}
+
+/** plugins/panelAsset/get：Web 端面板内容源。桌面 zcode-ext-panel:// handler 做同一套校验。 */
+export async function getPluginPanelAsset(
+  context: ZCodeProtocolAgentServerContext,
+  rawParams: unknown,
+): Promise<ZCodePluginsPanelAssetGetResult> {
+  const params = parseParams(zcodePluginsPanelAssetGetParamsSchema, rawParams);
+  const plugin = await resolvePanelRuntimePlugin(
+    context,
+    params.workspace.workspacePath,
+    params.pluginId,
+  );
+  const relativePath = params.path.trim().replace(/^\.\//, "");
+  if (relativePath.length === 0) {
+    throw new Error(`Panel asset path is empty: ${params.pluginId}`);
+  }
+  const lexicalPath = resolveInside(plugin.rootPath, relativePath);
+  if (!lexicalPath) {
+    throw new Error(`Panel asset escapes plugin root: ${params.pluginId} ${relativePath}`);
+  }
+  // 修复依据（U3-3，与桌面 zcode-ext-panel:// handler 对齐）：resolveInside 只做字符串层的
+  // 路径包含判断，插件根内的 symlink（甚至插件根本身是链接）可把读取穿到插件根之外。
+  // 这里对根与目标各取 realpath 后再做一次包含校验。
+  let absolutePath: string;
+  try {
+    const [canonicalRoot, canonicalTarget] = await Promise.all([
+      realpath(plugin.rootPath),
+      realpath(lexicalPath),
+    ]);
+    if (canonicalTarget !== canonicalRoot && !canonicalTarget.startsWith(canonicalRoot + sep)) {
+      throw new Error("escapes");
+    }
+    absolutePath = canonicalTarget;
+  } catch (error) {
+    if (error instanceof Error && error.message === "escapes") {
+      throw new Error(`Panel asset escapes plugin root: ${params.pluginId} ${relativePath}`);
+    }
+    throw error;
+  }
+  const mime = resolvePanelAssetMime(relativePath);
+  if (!mime) {
+    throw new Error(`Panel asset mime is not allowed: ${params.pluginId} ${relativePath}`);
+  }
+  const fileStat = await stat(absolutePath);
+  if (!fileStat.isFile()) {
+    throw new Error(`Panel asset is not a regular file: ${params.pluginId} ${relativePath}`);
+  }
+  if (fileStat.size > PLUGIN_PANEL_ASSET_MAX_BYTES) {
+    throw new Error(
+      `Panel asset exceeds ${PLUGIN_PANEL_ASSET_MAX_BYTES} bytes: ${params.pluginId} ${relativePath}`,
+    );
+  }
+  const content = await readFile(absolutePath);
+  return { contentBase64: content.toString("base64"), mime };
+}
+
+/** `<dataPath>/ui-panel.json`：面板唯一持久化文档（单插件一文件，总量 ≤64KB，U3-11）。 */
+function panelDataFilePath(dataPath: string): string {
+  return join(dataPath, "ui-panel.json");
+}
+
+async function readPanelDataDocument(dataPath: string): Promise<Record<string, unknown>> {
+  try {
+    const raw = await readFile(panelDataFilePath(dataPath), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    // 只接受对象文档；损坏 / 非对象内容按空文档恢复，不让坏文件卡死面板。
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+}
+
+export async function getPluginPanelData(
+  context: ZCodeProtocolAgentServerContext,
+  rawParams: unknown,
+): Promise<ZCodePluginsPanelDataGetResult> {
+  const params = parseParams(zcodePluginsPanelDataGetParamsSchema, rawParams);
+  const plugin = await resolvePanelRuntimePlugin(
+    context,
+    params.workspace.workspacePath,
+    params.pluginId,
+  );
+  const document = await readPanelDataDocument(plugin.dataPath);
+  if (!(params.key in document)) return { found: false };
+  return { found: true, value: document[params.key] };
+}
+
+export async function setPluginPanelData(
+  context: ZCodeProtocolAgentServerContext,
+  rawParams: unknown,
+): Promise<ZCodePluginsPanelDataSetResult> {
+  const params = parseParams(zcodePluginsPanelDataSetParamsSchema, rawParams);
+  const plugin = await resolvePanelRuntimePlugin(
+    context,
+    params.workspace.workspacePath,
+    params.pluginId,
+  );
+  const pluginStorageRoot = resolvePluginStorageRoot(params.workspace.workspacePath);
+  // 写入与安装 / 启停同一互斥域，避免 ui-panel.json 半写状态被并发读写看到。
+  await withPluginStorageLock(pluginStorageRoot, async () => {
+    await mkdir(plugin.dataPath, { recursive: true });
+    const document = await readPanelDataDocument(plugin.dataPath);
+    document[params.key] = params.value;
+    const serialized = JSON.stringify(document);
+    if (Buffer.byteLength(serialized, "utf8") > PLUGIN_PANEL_DATA_MAX_BYTES) {
+      throw new Error(
+        `Panel data exceeds ${PLUGIN_PANEL_DATA_MAX_BYTES} bytes limit: ${params.pluginId}`,
+      );
+    }
+    await writeFile(panelDataFilePath(plugin.dataPath), serialized, "utf8");
+  });
+  return { ok: true };
 }

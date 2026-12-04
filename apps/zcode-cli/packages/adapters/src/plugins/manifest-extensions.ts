@@ -8,6 +8,16 @@ import type {
   PluginUiDeclaration,
   PluginUiPanelDeclaration,
 } from "@zcode/contracts";
+// 区块 3：location 改按挂载点注册表裁决（U3-4）——清单校验只判 id 合法性，
+// 词表 / 槽位可用性裁决仍在挂载运行时阶段，职责不合并。
+import {
+  EXTENSION_PANEL_LAYOUT_MOUNT_POINTS,
+  isExtensionPanelLayout,
+  isExtensionPanelMountPointId,
+  isExtensionPanelScope,
+  resolvePanelAssetMime,
+} from "@zcode/shared";
+import type { ExtensionPanelLayout, ExtensionPanelScope } from "@zcode/shared";
 import { isRecord, resolveInside } from "./helpers.js";
 
 // 段级结构用 Zod、条目级校验手工做：spec 要求「条目非法只丢该条目」（P5），
@@ -16,6 +26,7 @@ import { isRecord, resolveInside } from "./helpers.js";
 
 const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const PANEL_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
+const ICON_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 const PERMISSION_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MANIFEST_RELATIVE_PATH = join(".zcode-plugin", "plugin.json");
 
@@ -27,6 +38,8 @@ const toolsSegmentSchema = z.object({
 });
 const uiSegmentSchema = z.object({
   panels: z.array(z.unknown()).min(1),
+  // 插件 logo（Dock / 设置页展示）：插件根内的图片相对路径。
+  logo: z.unknown().optional(),
 });
 
 export interface PluginExtensionDeclarations {
@@ -160,7 +173,24 @@ function parseUiSegment(
     pushSegmentDiagnostic(diagnostics, "plugin_ui_declaration_invalid", "Plugin ui declaration has no valid panels");
     return undefined;
   }
-  return { panels };
+  // logo 非法只丢 logo 并告警，不影响面板挂载；路径越界或非图片扩展名都不收（与面板资源同一白名单）。
+  let logo: string | undefined;
+  const rawLogo = (value as Record<string, unknown>).logo;
+  if (rawLogo !== undefined) {
+    const logoPath = typeof rawLogo === "string" ? resolveEntry(rawLogo, rootPath) : undefined;
+    // 资源白名单含 html / js / css，logo 额外要求 MIME 必须是图片。
+    const logoMime = logoPath ? resolvePanelAssetMime(logoPath) : undefined;
+    if (!logoPath || !logoMime?.startsWith("image/")) {
+      pushSegmentDiagnostic(
+        diagnostics,
+        "plugin_ui_declaration_invalid",
+        `Plugin ui logo must be an image path inside the plugin root: ${String(rawLogo)}`,
+      );
+    } else {
+      logo = logoPath;
+    }
+  }
+  return { panels, ...(logo ? { logo } : {}) };
 }
 
 function parseToolDeclaration(record: Record<string, unknown>): PluginToolDeclaration | undefined {
@@ -186,17 +216,43 @@ function parsePanelDeclaration(
   const title = record.title;
   if (typeof id !== "string" || !PANEL_ID_PATTERN.test(id)) return undefined;
   if (typeof title !== "string" || title.trim().length === 0) return undefined;
-  if (record.location !== "side-pane" && record.location !== "settings-section") return undefined;
+  // 未知 location 的面板条目拒绝（挂载点注册表是宿主声明的槽位资源，U3-4）。
+  if (typeof record.location !== "string" || !isExtensionPanelMountPointId(record.location)) {
+    return undefined;
+  }
   if (typeof record.entry !== "string") return undefined;
   const entry = resolveEntry(record.entry, rootPath);
   if (!entry) return undefined;
   if (record.titleI18n !== undefined && !isStringRecord(record.titleI18n)) return undefined;
   if (record.permissions !== undefined && !isPermissionList(record.permissions)) return undefined;
+  // 排布：仅侧边轨槽位适用（并排语义只存在于左右轨）；词表外或声明在别的槽位 → 拒载该条目。
+  if (
+    record.layout !== undefined &&
+    (!(EXTENSION_PANEL_LAYOUT_MOUNT_POINTS as readonly string[]).includes(record.location) ||
+      typeof record.layout !== "string" ||
+      !isExtensionPanelLayout(record.layout))
+  ) {
+    return undefined;
+  }
+  // 展示范围：词表外拒载（scope 决定宿主是否挂载，fail-closed 同 location 策略）。
+  if (
+    record.scope !== undefined &&
+    (typeof record.scope !== "string" || !isExtensionPanelScope(record.scope))
+  ) {
+    return undefined;
+  }
+  // 图标 id：只校验 kebab 形态（区块 3 图标入口槽位）；词表外 id 由 UI 投影回退，不拒载。
+  if (record.icon !== undefined && (typeof record.icon !== "string" || !ICON_ID_PATTERN.test(record.icon))) {
+    return undefined;
+  }
   return {
     id,
     location: record.location,
     entry,
     title: title.trim(),
+    ...(record.icon !== undefined ? { icon: record.icon } : {}),
+    ...(record.scope !== undefined ? { scope: record.scope as ExtensionPanelScope } : {}),
+    ...(record.layout !== undefined ? { layout: record.layout as ExtensionPanelLayout } : {}),
     ...(record.titleI18n ? { titleI18n: { ...(record.titleI18n as Record<string, string>) } } : {}),
     ...(record.permissions ? { permissions: [...(record.permissions as string[])] } : {}),
   };

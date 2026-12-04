@@ -74,6 +74,8 @@ import {
   type WorkspaceSidePaneTab,
 } from "@/lib/workspaceSidePane.js";
 import { isSidePaneTabVisibleForParent } from "@/lib/workspaceSidePane.js";
+import { openExtensionPanelSidePane } from "@/lib/workspaceSidePane.js";
+import { subscribeOpenExtensionPanelSidePane } from "@/extensionPanels/extensionPanelRequests.js";
 import { logger } from "@/logger.js";
 import { getPathLeaf, joinFilePath, toFileUrl } from "@/lib/path.js";
 import { shouldOpenWorkflowArtifactInBrowser } from "@/lib/workflowArtifactOpen.js";
@@ -744,6 +746,21 @@ export function useAppPanels(options: {
     });
   }, [isOfficeMode, commitOpenedSidePaneState, revealSidePaneForCurrentOwner, workspaceAbsPath]);
 
+  // 区块 3：扩展面板 side-pane 打开请求。入口（设置详情卡等）经 extensionPanelRequests
+  // 进程内事件抵达这里（订阅方唯一，避免 props 钻孔）。
+  useEffect(() => {
+    return subscribeOpenExtensionPanelSidePane((request) => {
+      revealSidePaneForCurrentOwner();
+      commitOpenedSidePaneState((current) => {
+        const next = openExtensionPanelSidePane(current, request);
+        logger.info(
+          `[App] 打开扩展面板 mode=extension-panel plugin=${request.pluginName} panel=${request.panelId}`,
+        );
+        return next;
+      });
+    });
+  }, [commitOpenedSidePaneState, revealSidePaneForCurrentOwner]);
+
   const handleOpenTreemapping = useCallback(
     (source?: TreemappingSidePaneTab["source"]) => {
       // Treemapping 功能当前需要从侧边栏隐藏。保留回调形状给消息链路兼容，
@@ -952,7 +969,11 @@ export function useAppPanels(options: {
       commitOpenedSidePaneState((current) =>
         replaceRunId === undefined
           ? openWorkflowRunSidePane(current, { ...request, workspaceKey })
-          : replaceWorkflowRunSidePane(current, { ...request, workspaceKey, replaceRunId }),
+          : replaceWorkflowRunSidePane(current, {
+              ...request,
+              workspaceKey,
+              replaceRunId,
+            }),
       );
       logger.debug("[App] 打开工作流运行详情右侧 tab", {
         parentSessionId: request.parentSessionId,
@@ -1041,7 +1062,11 @@ export function useAppPanels(options: {
         workspaceKey: params.workspaceKey,
       });
       const targetTabId = existing?.id ?? `browser:${createUuid()}`;
-      setBrowserNavigationRequest({ id: createUuid(), targetTabId, url: params.url });
+      setBrowserNavigationRequest({
+        id: createUuid(),
+        targetTabId,
+        url: params.url,
+      });
       // 与产物 tab 一样只置当前折叠态，不落盘偏好：归属写的是 params.ownerTaskId，
       // 而 revealSidePaneForCurrentOwner 会把 false 记在**当前** owner 名下——中枢那条
       // 路径上两者还不是同一个人。

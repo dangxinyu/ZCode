@@ -1,5 +1,9 @@
 /* eslint-disable max-lines -- Side pane tab 状态集中维护 Browser/Git/CodeViewer/Treemapping/Whiteboard 的打开、复用、关闭和排序规则；拆分需要同步迁移现有内存恢复逻辑。 */
-import { createUuid, type BrowserTabResidencyState } from "@zcode/shared";
+import {
+  createUuid,
+  type BrowserTabResidencyState,
+  type ExtensionUiPermission,
+} from "@zcode/shared";
 import { inferMediaPreview, isPptxPreviewPath, type CodeViewerSource } from "@/lib/codeViewer.js";
 import { normalizeCodeViewerSource } from "@/lib/codeViewerSource.js";
 
@@ -31,6 +35,22 @@ export interface GitSidePaneTab {
   ownerTaskId?: string | null;
   workspaceKey?: string | null;
   openedAt?: number;
+}
+
+/** 区块 3：扩展面板 side-pane tab（spec U3-6）。同插件同面板复用同一 tab id。 */
+export interface ExtensionPanelSidePaneTab {
+  id: string;
+  type: "extension-panel";
+  ownerTaskId?: string | null;
+  workspaceKey?: string | null;
+  openedAt?: number;
+  pluginId: string;
+  pluginName: string;
+  panelId: string;
+  title: string;
+  entry: string;
+  permissions: readonly ExtensionUiPermission[];
+  rootPath: string;
 }
 
 export interface CodeViewerSidePaneTab {
@@ -553,6 +573,7 @@ export type WorkspaceSidePaneTab =
   | SessionInfoSidePaneTab
   | SelectionSideChatPaneTab
   | PlanDetailSidePaneTab
+  | ExtensionPanelSidePaneTab
   | WorkflowRunSidePaneTab
   | WorkflowRunDirectorySidePaneTab
   | WorkflowActorSessionSidePaneTab
@@ -673,6 +694,35 @@ function createBrowserSidePaneTab(options?: {
 
 function createGitSidePaneTab(): GitSidePaneTab {
   return { id: "git", type: "git", openedAt: Date.now() };
+}
+
+/** 区块 3：打开（或激活已有）扩展面板 tab；同插件同面板复用同一 tab。 */
+export function openExtensionPanelSidePane(
+  current: WorkspaceSidePaneState | null,
+  panel: {
+    pluginId: string;
+    pluginName: string;
+    panelId: string;
+    title: string;
+    entry: string;
+    permissions: readonly ExtensionUiPermission[];
+    rootPath: string;
+  },
+): WorkspaceSidePaneState {
+  const tab: ExtensionPanelSidePaneTab = {
+    id: `extension-panel:${panel.pluginId}:${panel.panelId}`,
+    type: "extension-panel",
+    openedAt: Date.now(),
+    pluginId: panel.pluginId,
+    pluginName: panel.pluginName,
+    panelId: panel.panelId,
+    title: panel.title,
+    entry: panel.entry,
+    permissions: panel.permissions,
+    rootPath: panel.rootPath,
+  };
+  const existingTabs = current?.tabs.filter((candidate) => candidate.id !== tab.id) ?? [];
+  return { tabs: [...existingTabs, tab], activeTabId: tab.id };
 }
 
 function createModelTrajectorySidePaneTab(options: {
@@ -877,7 +927,9 @@ function createWorkflowRunSidePaneTab(
 }
 
 function createWorkflowRunDirectorySidePaneTab(
-  options: OpenScopedWorkflowRunDirectorySideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowRunDirectorySideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkflowRunDirectorySidePaneTab {
   return {
     // 结构化 id：一条对话只有一份 run 目录，所以页脚行重复点击幂等地聚焦同一个 tab。
@@ -897,7 +949,9 @@ function createWorkflowRunDirectorySidePaneTab(
 }
 
 function createWorkflowActorSessionSidePaneTab(
-  options: OpenScopedWorkflowActorSessionSideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowActorSessionSideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkflowActorSessionSidePaneTab {
   return {
     // 结构化 id：同一个槽位在同一个 workspace + 对话下永远是同一个 tab，重复点击幂等。
@@ -1854,7 +1908,10 @@ export function openWorkflowRunSidePane(
  */
 export function replaceWorkflowRunSidePane(
   current: WorkspaceSidePaneState | null,
-  options: OpenScopedWorkflowRunSideTabRequest & { workspaceKey: string; replaceRunId: string },
+  options: OpenScopedWorkflowRunSideTabRequest & {
+    workspaceKey: string;
+    replaceRunId: string;
+  },
 ): WorkspaceSidePaneState | null {
   if (current === null) return current;
   const nextTab = createWorkflowRunSidePaneTab(options);
@@ -1894,7 +1951,9 @@ export function replaceWorkflowRunSidePane(
  */
 export function openWorkflowRunDirectorySidePane(
   current: WorkspaceSidePaneState | null,
-  options: OpenScopedWorkflowRunDirectorySideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowRunDirectorySideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkspaceSidePaneState {
   const nextTab = createWorkflowRunDirectorySidePaneTab(options);
   const existing = current?.tabs.find(
@@ -1915,7 +1974,9 @@ export function openWorkflowRunDirectorySidePane(
  */
 export function openWorkflowActorSessionSidePane(
   current: WorkspaceSidePaneState | null,
-  options: OpenScopedWorkflowActorSessionSideTabRequest & { workspaceKey: string },
+  options: OpenScopedWorkflowActorSessionSideTabRequest & {
+    workspaceKey: string;
+  },
 ): WorkspaceSidePaneState {
   const nextTab = createWorkflowActorSessionSidePaneTab(options);
   const existing = current?.tabs.find(

@@ -37,6 +37,9 @@ import {
   zcodePluginsConfigureResultSchema,
   zcodePluginsListResultSchema,
   zcodePluginsOverviewResultSchema,
+  zcodePluginsPanelAssetGetResultSchema,
+  zcodePluginsPanelDataGetResultSchema,
+  zcodePluginsPanelDataSetResultSchema,
   zcodeProcessChildProcessesResultSchema,
   type ZCodeProcessChildProcess,
   zcodeSkillsReferenceCatalogResultSchema,
@@ -938,10 +941,17 @@ interface CreateZCodeAgentServiceOptions extends Omit<
       mcpKey: string;
       pluginId: string;
       targetOrigin: string;
-      workspace: { workspaceIdentity?: string; workspaceKey: string; workspacePath: string };
+      workspace: {
+        workspaceIdentity?: string;
+        workspaceKey: string;
+        workspacePath: string;
+      };
     }): Promise<
       | { ok: true; headers: Record<string, string> }
-      | { ok: false; reason: "official_auth_unavailable" | "official_auth_plan_required" }
+      | {
+          ok: false;
+          reason: "official_auth_unavailable" | "official_auth_plan_required";
+        }
     >;
   };
   /**
@@ -1158,7 +1168,10 @@ export function createZCodeAgentService(
   >();
   // v4 conversation 帧 fan-out：workspace 级 emitter，renderer 侧按 topic 自行路由。
   const conversationFrameEmitters = new Map<string, Emitter<ConversationTopicWireCandidate>>();
-  const localTtftFactsEmitter = new Emitter<{ workspaceKey: string; facts: LocalTtftFacts }>();
+  const localTtftFactsEmitter = new Emitter<{
+    workspaceKey: string;
+    facts: LocalTtftFacts;
+  }>();
   const conversationTelemetryFactEmitters = new Map<string, Emitter<ConversationTelemetryFact>>();
   const cuaPermissionObservationEmitter = new Emitter<ZCodeAgentCuaPermissionObservation>();
   // sessions-index 帧 fan-out：与 conversation 同一 conversationFrame 通知，按 topic 前缀分流到此 emitter。
@@ -3635,7 +3648,10 @@ export function createZCodeAgentService(
           },
         );
       }
-      throw createProviderNotReadyError({ snapshot: readinessSnapshot, workspace: params });
+      throw createProviderNotReadyError({
+        snapshot: readinessSnapshot,
+        workspace: params,
+      });
     }
 
     const entry = await getOrStartReadOnlyClient(params);
@@ -3723,9 +3739,14 @@ export function createZCodeAgentService(
       if (!isReusableActiveClientEntry(active.workspace, active)) {
         continue;
       }
-      return { client: active.client, workspace: buildWorkspaceRef(active.workspace) };
+      return {
+        client: active.client,
+        workspace: buildWorkspaceRef(active.workspace),
+      };
     }
-    const managementWorkspace = { workspacePath: ensurePluginManagementWorkspacePath() };
+    const managementWorkspace = {
+      workspacePath: ensurePluginManagementWorkspacePath(),
+    };
     const client = await getPluginManagementClient();
     return { client, workspace: buildWorkspaceRef(managementWorkspace) };
   }
@@ -3736,7 +3757,10 @@ export function createZCodeAgentService(
     params: ZCodeAgentSavedWorkflowTarget,
   ): Promise<{ client: ZCodeProtocolClient; workspace: ZCodeWorkspaceRef }> {
     if (savedWorkflowTargetHasWorkspace(params)) {
-      return { client: await getReadOnlyClient(params), workspace: buildWorkspaceRef(params) };
+      return {
+        client: await getReadOnlyClient(params),
+        workspace: buildWorkspaceRef(params),
+      };
     }
     return resolveGlobalSavedWorkflowCarrier();
   }
@@ -4007,7 +4031,11 @@ export function createZCodeAgentService(
       try {
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionCreate,
-          buildSessionCreateParams({ ...params, offPeakToolEnabled, dynamicWorkflowEnabled }),
+          buildSessionCreateParams({
+            ...params,
+            offPeakToolEnabled,
+            dynamicWorkflowEnabled,
+          }),
           zcodeSessionStateSnapshotSchema,
           sessionTraceId ? { trace: { traceId: sessionTraceId } } : undefined,
         );
@@ -4119,7 +4147,11 @@ export function createZCodeAgentService(
       try {
         const snapshot = await client.request(
           zcodeProtocolMethods.sessionResume,
-          buildSessionResumeParams({ ...params, offPeakToolEnabled, dynamicWorkflowEnabled }),
+          buildSessionResumeParams({
+            ...params,
+            offPeakToolEnabled,
+            dynamicWorkflowEnabled,
+          }),
           zcodeSessionStateSnapshotSchema,
         );
         const sessionTraceId = rememberSessionTrace(params, snapshot) ?? cachedTraceId;
@@ -4468,6 +4500,59 @@ export function createZCodeAgentService(
       }
     },
 
+    // 区块 3：扩展面板（spec: packages/ui/specs/plugin-ui-sandbox.md）。与 listPlugins
+    // 同为无会话读取面，走 plugin management client；不重试（panelAsset 读文件很快，
+    // 超时说明 agent 异常，交给调用方按失败占位处理）。
+    async getPluginPanelAsset(
+      params: ZCodeAgentPluginViewParams & { pluginId: string; path: string },
+    ) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        zcodeProtocolMethods.pluginsPanelAssetGet,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          path: params.path,
+        },
+        zcodePluginsPanelAssetGetResultSchema,
+      );
+    },
+
+    async getPluginPanelData(
+      params: ZCodeAgentPluginViewParams & { pluginId: string; key: string },
+    ) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        zcodeProtocolMethods.pluginsPanelDataGet,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          key: params.key,
+        },
+        zcodePluginsPanelDataGetResultSchema,
+      );
+    },
+
+    async setPluginPanelData(
+      params: ZCodeAgentPluginViewParams & {
+        pluginId: string;
+        key: string;
+        value: unknown;
+      },
+    ) {
+      const client = await getPluginManagementClient();
+      return client.request(
+        zcodeProtocolMethods.pluginsPanelDataSet,
+        {
+          workspace: buildWorkspaceRef(params),
+          pluginId: params.pluginId,
+          key: params.key,
+          value: params.value,
+        },
+        zcodePluginsPanelDataSetResultSchema,
+      );
+    },
+
     async getPluginReferenceCatalog(params: ZCodeAgentPluginReferenceCatalogParams) {
       // Plugin 引用 catalog 必须打到持有 session 记录的 workspace agent client
       // （getReadOnlyClient 优先复用 active client），不能走独立 plugin management 进程——
@@ -4519,7 +4604,12 @@ export function createZCodeAgentService(
       const { client, workspace } = await resolveSavedWorkflowCarrier(params);
       return client.request(
         zcodeProtocolMethods.workflowsUpdateMeta,
-        { workspace, name: params.name, meta: params.meta, ...savedWorkflowScopeParam(params) },
+        {
+          workspace,
+          name: params.name,
+          meta: params.meta,
+          ...savedWorkflowScopeParam(params),
+        },
         zcodeWorkflowsUpdateMetaResultSchema,
       );
     },
@@ -4593,7 +4683,11 @@ export function createZCodeAgentService(
               zcodeProtocolMethods.processChildProcesses,
               {},
               zcodeProcessChildProcessesResultSchema,
-              { timeoutMs: CHILD_PROCESSES_REQUEST_TIMEOUT_MS, lifecycle: "observation", signal },
+              {
+                timeoutMs: CHILD_PROCESSES_REQUEST_TIMEOUT_MS,
+                lifecycle: "observation",
+                signal,
+              },
             );
             children = result.processes;
           } catch {

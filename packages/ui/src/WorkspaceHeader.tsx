@@ -11,6 +11,7 @@ import { useState } from "react";
 import { TID_WORKSPACE_HEADER } from "@zcode/shared";
 import type { ConversationDropTargetController } from "@/v4/composer/conversationDropTarget.js";
 import { cn } from "@/components/lib/utils.js";
+import { ExtensionSessionDock } from "@/extensionPanels/ExtensionSessionDock.js";
 import {
   WorkspaceHeaderActionSection,
   type WorkspaceHeaderState,
@@ -191,6 +192,12 @@ export function WorkspaceHeader({
         ) : (
           <div className="min-w-0 flex-1" aria-hidden="true" />
         )}
+        {/* 区块 3：顶部 Dock（top-bar-strip）——当前会话可用插件的开关，绝对居中不挤两侧。 */}
+        <ExtensionSessionDock
+          workspacePath={workspaceAbsPath}
+          workspaceIdentity={workspaceIdentity}
+          sessionId={activeTaskId}
+        />
         <WorkspaceHeaderActionSection
           variant={variant}
           activeTaskId={activeTaskId}
