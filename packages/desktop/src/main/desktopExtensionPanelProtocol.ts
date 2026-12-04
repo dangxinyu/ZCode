@@ -32,10 +32,13 @@ interface ExtensionPanelSchemeRegistrar {
 }
 
 interface ExtensionPanelProtocolRegistrar {
-  handle(
-    scheme: string,
-    handler: (request: { url: string }) => Promise<unknown> | unknown,
-  ): boolean;
+  /**
+   * Electron 41 的 `protocol.handle` 没有返回值（失败靠抛错），返回类型按运行时事实写成 void。
+   * 修复依据：此前按「返回布尔」处理并用 `if (!registered) throw` 判失败，实际拿到的永远是
+   * undefined，于是每次启动都抛 "Failed to register extension panel protocol"，把 app.whenReady
+   * 链拦腰打断——后面的平台 IPC（选目录、面板授权）与渲染进程 IPC 全部没注册。
+   */
+  handle(scheme: string, handler: (request: { url: string }) => Promise<unknown> | unknown): void;
 }
 
 const installedProtocols = new WeakSet<object>();
@@ -168,9 +171,8 @@ export function installExtensionPanelProtocol(
   options: { registry: ExtensionPanelSourceRegistry },
 ): void {
   if (installedProtocols.has(registrar)) return;
-  const registered = registrar.handle(
-    EXTENSION_PANEL_SCHEME,
-    async (request: { url: string }): Promise<unknown> => {
+  try {
+    registrar.handle(EXTENSION_PANEL_SCHEME, async (request: { url: string }): Promise<unknown> => {
       const parsed = parseExtensionPanelUrl(request.url);
       const unauthorized = new Response("unauthorized", { status: 403 });
       if (!parsed) return unauthorized;
@@ -203,8 +205,13 @@ export function installExtensionPanelProtocol(
           "cache-control": "no-store",
         },
       });
-    },
-  );
-  if (!registered) throw new Error("Failed to register extension panel protocol");
-  installedProtocols.add(registrar);
+    });
+    installedProtocols.add(registrar);
+  } catch (error) {
+    // 只在 Electron 真的拒绝注册（scheme 被占用 / 声明缺失）时才抛，带上原因。
+    throw new Error(
+      `Failed to register extension panel protocol: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
 }
