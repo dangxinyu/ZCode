@@ -34,6 +34,10 @@ import { createDesktopBrowserScreenshotSurfaceCoordinator } from "./browserView/
 import { EMBEDDED_BROWSER_PARTITION } from "./browserDataManager.js";
 import { EmbeddedBrowserJavaScriptDialogController } from "./embeddedBrowserJavaScriptDialog.js";
 import {
+  createChromeExtensionBrowserBridge,
+  type ChromeExtensionBrowserBridge,
+} from "./chromeExtension/index.js";
+import {
   browserOperationResetsResizeBaseline,
   resolveBrowserOperationTabId,
 } from "./browserView/browserOperationIndicator.js";
@@ -431,6 +435,9 @@ setBrowserUseGuestWebContentsIdsProvider(() => browserGuestManager.listGuestWebC
 // browser-use：带诊断日志地执行 browser 命令（两处 spawnHostProcess wiring 共用）。
 // 打入口/出口便于定位卡点（如 navigate loadURL 挂起、CDP 报错等）。
 // CDP-on-guest pivot：execute 走 browserGuestManager（不再传 win —— guest 已由 attachGuest 关联）。
+// Chrome 扩展连接器：extension:<instanceId> 后端不经过 IAB 窗口，直接走扩展桥（见 chromeExtension/）。
+let chromeExtensionBridge: ChromeExtensionBrowserBridge | undefined;
+
 async function runBrowserCommandOnView(params: {
   win: BrowserWindow;
   requestId: string;
@@ -446,7 +453,6 @@ async function runBrowserCommandOnView(params: {
   sessionContext?: "live" | "cached";
   command: unknown;
 }): Promise<{ ok: boolean; [k: string]: unknown }> {
-  const endDialogAutomation = embeddedBrowserDialogController.beginAutomation(params.win.id);
   const command = params.command as { method?: string; tabId?: unknown } | null;
   const method = command?.method ?? "?";
   const workspaceKey =
@@ -454,6 +460,30 @@ async function runBrowserCommandOnView(params: {
     params.workspaceKey ||
     params.workspacePath ||
     params.sessionId;
+  // 扩展后端分流必须在 IAB 专属准备（弹窗自动化、BrowserViewOperation 指示器）之前。
+  if (params.browserId && chromeExtensionBridge?.ownsBrowserId(params.browserId)) {
+    logger.debug(
+      `[browser-use] execute start (chrome-extension) browserId=${params.browserId} sessionId=${params.sessionId} method=${method}`,
+    );
+    const result = await chromeExtensionBridge.execute(
+      {
+        requestId: params.requestId,
+        browserId: params.browserId,
+        browserGeneration: params.browserGeneration ?? 0,
+        sessionId: params.sessionId,
+        ...(params.turnId ? { turnId: params.turnId } : {}),
+        workspaceKey,
+        ...(params.remoteSessionId ? { remoteSessionId: params.remoteSessionId } : {}),
+        clientMode: params.clientMode ?? "desktop-continuous",
+      },
+      params.command as Parameters<typeof chromeExtensionBridge.execute>[1],
+    );
+    logger.debug(
+      `[browser-use] execute done (chrome-extension) sessionId=${params.sessionId} method=${method} ok=${result.ok} elapsedMs=${result.elapsedMs}`,
+    );
+    return result;
+  }
+  const endDialogAutomation = embeddedBrowserDialogController.beginAutomation(params.win.id);
   const requestedTabId = resolveBrowserOperationTabId(command);
   const resetsResizeBaseline = browserOperationResetsResizeBaseline(command);
   const sendOperation = (tabId: string) => {
@@ -1295,6 +1325,8 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
           // browser-use：main 用 WebContentsView+CDP 执行命令。
           handleBrowserExecuteRequest: ({ win: browserWin, ...request }) =>
             runBrowserCommandOnView({ win: browserWin, ...request }),
+          // browser-use：动态后端（Chrome 扩展桥）发现列表；桥未启动时返回空列表。
+          handleBrowserListRequest: async () => chromeExtensionBridge?.descriptors() ?? [],
         },
         {
           taskRealtime: {
@@ -1416,6 +1448,14 @@ const whenReadyStartup = app.whenReady().then(async () => {
       registry: extensionPanelSourceRegistry,
     }),
   );
+  // Chrome 扩展连接器桥：HTTP 服务只绑 127.0.0.1，启动失败不阻断后续启动步骤。
+  await runStartupStep(logger, "start-chrome-extension-bridge", async () => {
+    chromeExtensionBridge = createChromeExtensionBrowserBridge({ logger });
+    const port = await chromeExtensionBridge.start();
+    if (port === undefined) {
+      logger.warn("[chrome-extension-bridge] no free bridge port; connector unavailable");
+    }
+  });
   // Electron 的 net.request 只能在 app ready 后使用；灰度请求仍是旁路预热，不阻塞首个 Host。
   void desktopContextPromptRollout?.refresh();
   await runStartupStep(logger, "install-browser-restore-bootstrap-protocol", () =>
@@ -1800,6 +1840,10 @@ app.on("window-all-closed", () => {
   }
 
   app.quit();
+});
+app.on("will-quit", () => {
+  // Chrome 扩展桥随进程退出收尾：断开所有扩展连接并释放端口（幂等，未启动为空操作）。
+  void chromeExtensionBridge?.close();
 });
 app.on("before-quit", (event) => {
   // Windows 最后窗口关闭会在 close 阶段提前确认并标记 forceQuit；

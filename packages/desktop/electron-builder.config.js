@@ -641,6 +641,17 @@ export default {
       to: `tools/${toolId}`,
       filter: ["**/*"],
     })),
+    {
+      // Chrome 扩展连接器：扩展源码维护在 zcode-plugins 插件工作区（与 sticky-notes 同级），
+      // 打包从这里取并打进 Resources/chrome-extension；main 侧 install.ts 在用户请求安装时
+      // 同步到 userData/browser-extension 供「加载已解压的扩展程序」。仓内目录保留作兜底，
+      // 两处都不存在时 electron-builder 直接报错（缺源属构建错误，必须暴露）。
+      from: [resolve(workspaceRoot, "../../zcode-plugins/chrome-extension"), resolve(import.meta.dirname, "chrome-extension")].find(
+        (candidate) => existsSync(candidate),
+      ),
+      to: "chrome-extension",
+      filter: ["**/*"],
+    },
   ],
   // postinstall 会先优先复用 node-pty 自带的 Windows 预编译产物，其他平台再按需 electron-rebuild。
   // 打包阶段统一复用安装时准备好的原生文件，避免 electron-builder 再触发一轮不受控的本地编译。

@@ -2416,6 +2416,15 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
     return;
   }
 
+  if (msg.type === HostMessageTypes.BrowserListResult) {
+    // main 的动态后端（Chrome 扩展桥）发现列表回传；迟到结果由 bridge 忽略。
+    browserControlMainBridge.handleListResult({
+      requestId: msg.requestId,
+      browsers: msg.browsers,
+    });
+    return;
+  }
+
   if (msg.type === HostMessageTypes.Dispose) {
     // main 进程通知清理（窗口关闭 / app 退出时）
     // 这里必须等待统一资源清理完成（含异步收尾写回），再让进程退出；main 侧仍有强杀 timer 兜底。
