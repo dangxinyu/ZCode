@@ -137,6 +137,8 @@ const PROTECTED_BASENAMES = new Set([
   "setting.json",
   "setting.json.lock",
   "credentials.json",
+  // 本产品自有凭据文件（与官方同名文件分离，credential-store-isolation.md）。
+  "dontthink-credentials.json",
   ".credentials.json",
   ".tokens",
   "zcode-stdio-tap.json",

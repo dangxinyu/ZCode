@@ -6,6 +6,8 @@ import {
   credentialRecordSchema,
   credentialValueSchema,
   formatZodError,
+  LEGACY_SHARED_ZCODE_CREDENTIALS_FILE_NAME,
+  ZCODE_CREDENTIALS_FILE_NAME,
 } from "@zcode/shared";
 import type { ICredentialService } from "./credential.js";
 import {
@@ -29,7 +31,36 @@ function getCredentialsDir() {
 }
 
 function getCredentialsFile() {
-  return join(getCredentialsDir(), "credentials.json");
+  // 文件名与官方 ZCode 分离：官方会整体重写同名 credentials.json（enc:v2:os 信封），
+  // 本产品的 enc:v1: 凭据会被反复抹掉导致登录态丢失（spec：credential-store-isolation.md）。
+  return join(getCredentialsDir(), ZCODE_CREDENTIALS_FILE_NAME);
+}
+
+/**
+ * 新存储缺失时的一次性迁移源：只并入本产品可读的条目。
+ * 非 `enc:` 明文与 `enc:v1:` 信封原样沿用；其他 `enc:*`（官方 v2 等）读不得，跳过。
+ * 旧文件归官方所有，任何异常都降级为空存储，绝不修改、备份或阻塞登录。
+ */
+async function readLegacyCredentialStore(): Promise<Record<string, string>> {
+  const legacyFile = join(getCredentialsDir(), LEGACY_SHARED_ZCODE_CREDENTIALS_FILE_NAME);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(legacyFile, "utf-8"));
+  } catch {
+    return {};
+  }
+  const result = credentialRecordSchema.safeParse(parsed);
+  if (!result.success) {
+    return {};
+  }
+  const imported: Record<string, string> = {};
+  for (const [key, value] of Object.entries(result.data)) {
+    if (value.startsWith("enc:") && !value.startsWith("enc:v1:")) {
+      continue;
+    }
+    imported[key] = value;
+  }
+  return imported;
 }
 
 function getErrorCode(error: unknown): string | undefined {
@@ -46,7 +77,7 @@ async function readAll(credentialsFile = getCredentialsFile()): Promise<Record<s
     raw = await readFile(credentialsFile, "utf-8");
   } catch (error) {
     if (getErrorCode(error) === "ENOENT") {
-      return {};
+      return readLegacyCredentialStore();
     }
     throw new Error(`Unable to read ZCode credentials: ${credentialsFile}`, { cause: error });
   }

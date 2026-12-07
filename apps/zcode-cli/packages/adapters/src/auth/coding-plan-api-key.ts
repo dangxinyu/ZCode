@@ -1,5 +1,5 @@
 import type { HttpClientPort, HttpClientRunOptions, TraceContext } from "@zcode/contracts";
-import { resolveBigModelApiOrigin } from "@zcode/shared";
+import { resolveBigModelApiOrigin, ZCODE_VERSION } from "@zcode/shared";
 
 const ZAI_API_HOST = "https://api.z.ai";
 const JSON_CONTENT_TYPE = "application/json";
@@ -56,8 +56,10 @@ interface RemoteApiKeySummary {
   name?: string;
 }
 
-interface RemoteApiKeySecret {
-  secretKey?: string;
+interface RemoteProjectAccessToken {
+  // 字段名与官方 4.0.0 响应 schema 同名（不是 token）；enable 缺省视为已启用。
+  accessToken?: string;
+  enable?: boolean;
 }
 
 interface RemoteZaiBizToken {
@@ -96,7 +98,6 @@ export function createCodingPlanApiKeyResolver(
           authorization: `Bearer ${bizToken}`,
           host: ZAI_API_HOST,
           httpClient: options.httpClient,
-          requireSecretKey: true,
           trace: options.trace,
         },
         runOptions,
@@ -135,7 +136,6 @@ async function resolveBizApiKey(
     authorization: string;
     host: string;
     httpClient: HttpClientPort;
-    requireSecretKey?: boolean;
     trace?: TraceContext;
   },
   runOptions?: HttpClientRunOptions,
@@ -174,7 +174,10 @@ async function resolveBizApiKey(
     (await requestRemoteData<RemoteApiKeySummary>(
       input.httpClient,
       {
-        body: new TextEncoder().encode(JSON.stringify({ name: ZCODE_API_KEY_NAME })),
+        // usageScene 与官方 4.0.0 对齐（1 = Coding Plan）；缺失时服务端会拒绝创建。
+        body: new TextEncoder().encode(
+          JSON.stringify({ name: ZCODE_API_KEY_NAME, usageScene: 1 }),
+        ),
         headers: createBizAuthHeaders(input.authorization),
         method: "POST",
         trace: input.trace,
@@ -182,30 +185,32 @@ async function resolveBizApiKey(
       },
       runOptions,
     ));
-  const apiKey = keyEntry?.apiKey?.trim() ?? "";
-  if (!apiKey) {
+  const apiKeyId = keyEntry?.apiKey?.trim() ?? "";
+  if (!apiKeyId) {
     throw new CodingPlanApiKeyError("API key response is missing apiKey.");
   }
 
-  const secret = await requestRemoteData<RemoteApiKeySecret>(
+  // 修复原因：copy secretKey 接口已被服务端下线（返回「请求地址不允许访问」），
+  // 官方 4.0.0 改为按 Key 签发项目访问 Token；这里对齐签发接口，返回 Token 作请求凭据。
+  const issued = await requestRemoteData<RemoteProjectAccessToken>(
     input.httpClient,
     {
+      body: new TextEncoder().encode(
+        JSON.stringify({ clientType: "zcode", clientVersion: ZCODE_VERSION }),
+      ),
       headers: createBizAuthHeaders(input.authorization),
-      method: "GET",
+      method: "POST",
       trace: input.trace,
-      url: `${listUrl}/copy/${encodeURIComponent(apiKey)}`,
+      url: `${listUrl}/${encodeURIComponent(apiKeyId)}/access_tokens`,
     },
     runOptions,
   );
-  const secretKey = secret?.secretKey?.trim() ?? "";
-  if (!secretKey) {
-    if (input.requireSecretKey) {
-      throw new CodingPlanApiKeyError("API key copy response is missing secretKey.");
-    }
-    return apiKey;
+  const token = issued?.accessToken?.trim() ?? "";
+  const enable = issued?.enable ?? true;
+  if (!enable || !token) {
+    throw new CodingPlanApiKeyError("Project access token response is missing token.");
   }
-
-  return `${apiKey}.${secretKey}`;
+  return token;
 }
 
 async function requestRemoteData<T>(

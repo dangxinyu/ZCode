@@ -167,8 +167,10 @@
 >       现在与新建任务共用一个了」）：`floating` 加入 `EXTENSION_SESSION_PANEL_LOCATIONS`。
 >       会话内：进顶部 Dock 的悬停部件面板，可按会话单独开 / 关，裁决与左右轨 / 输入框气泡
 >       同一规则（`extensionFloatingVisibility.resolveVisibleFloatingPanels`：会话覆盖优先于全局
->       基线）。新建任务页没有会话层：仍只看全局开关。Dock 只在 `sessionId` 非空时纳入悬浮部件
->       （否则会写出一个新建任务页永远不读的「草稿会话层」）。
+>       基线）。新建任务页没有会话层：仍只看全局开关。Dock 只在 `sessionId` 非空时把悬浮部件
+>       纳入返回值（否则会写出一个新建任务页永远不读的「草稿会话层」）；**hook 本身无条件调用**——
+>       按条件调用 hook 会让新建任务页与会话的 hook 数量不同，切换时报
+>       `Cannot read properties of undefined (reading 'length')`（打包版首启实测）。
 >   24. **悬浮部件被关闭时新建实例的明确提示**（用户反馈：关着悬浮窗点新建，报错里全是内部
 >       存储键）。桥错误码新增 `not-mounted`：`host/floating-open` 的目标部件没挂载在当前页面
 >       （被开关关闭 / 不属于这个视图或工作区）时回这个码，消息不再带内部键；其余失败仍是

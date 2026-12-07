@@ -300,4 +300,5 @@ export * from "./localTtft.js";
 export * from "./clientConfig.js";
 export * from "./pluginStoreOrdering.js";
 export * from "./session-debug.js";
+export * from "./credentialStoreFile.js";
 export { redactFeedbackText } from "./feedbackPrivacy.js";

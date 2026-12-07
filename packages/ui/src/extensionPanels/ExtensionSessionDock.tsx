@@ -59,8 +59,14 @@ function useSessionDockPlugins(sessionId: string | null) {
   const right = useExtensionPanels("session-right-rail");
   const strip = useExtensionPanels("composer-strip");
   // 悬浮部件在会话里归会话层管；新建任务页没有会话层（那里只看全局开关），不进这里的管辖。
-  const floating = sessionId !== null ? useExtensionPanels("floating") : [];
-  return [...left, ...right, ...strip, ...floating];
+  // hook 必须无条件调用：修复依据——此前写成 `sessionId !== null ? useExtensionPanels(...) : []`，
+  // 新建任务页比会话里少调一次 hook，两边一切换 React 的 hook 顺序就对不上，报
+  // "Cannot read properties of undefined (reading 'length')"（首次启动先落新建任务页再恢复到会话时必现）。
+  // 「只在会话里纳入悬浮部件」放到返回值里判断。
+  const floating = useExtensionPanels("floating");
+  return sessionId !== null
+    ? [...left, ...right, ...strip, ...floating]
+    : [...left, ...right, ...strip];
 }
 
 interface DockPart {
