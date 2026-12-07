@@ -17,7 +17,6 @@ import {
 } from "#src/bigmodel/codingPlanEntitlement.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { readApiJson } from "../providers/api/apiJson.js";
-import { normalizeApiKeyForHeader } from "../providers/api/index.js";
 import { resolveBigModelStartPlanZcodeJwt } from "./bigmodelStartPlanZcodeJwt.js";
 import {
   buildZaiStartPlanBalanceUrl,
@@ -371,7 +370,10 @@ async function validateSubscriptionListAvailability(
   context: CodingPlanAvailabilityContext,
   url: string,
 ): Promise<CodingPlanAvailabilityResult> {
-  const authorization = normalizeApiKeyForHeader(provider.apiKey ?? "");
+  // 修复原因：凭据已是 access_tokens 签发的项目访问 Token（长 JWT 形态），
+  // normalizeApiKeyForHeader 的结构化 Key 提取会把它腰斩成 `id.secret` 片段，
+  // 导致套餐校验稳定失败并继承"未连接"；这里必须使用完整 Token 原文。
+  const authorization = provider.apiKey?.trim() ?? "";
   // Key 尚未准备好只能表示权益未知；不能用调用凭据的缺失证明未订阅。
   if (!authorization) return { kind: "unknown" };
   try {
@@ -453,7 +455,8 @@ async function resolveStartPlanAuthorization(
   }
 
   const credentialJwt = await loadZaiProviderConnectionZcodeJwtToken(context);
-  const providerJwt = normalizeApiKeyForHeader(provider.apiKey ?? "");
+  // 与 validateSubscriptionListAvailability 同因：项目访问 Token 必须使用完整原文。
+  const providerJwt = provider.apiKey?.trim() ?? "";
   return {
     value: credentialJwt || providerJwt ? `Bearer ${credentialJwt || providerJwt}` : "",
     missingReason: "coding_plan_not_authenticated",

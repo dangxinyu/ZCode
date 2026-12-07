@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   isProviderProvisioningAccountCredentialKey,
   providerProvisioningEnvelopeSchema,
+  ZCODE_CREDENTIALS_FILE_NAME,
   type ProviderProvisioningCredentialEntry,
   type ProviderProvisioningEnvelope,
 } from "@zcode/shared";
@@ -18,7 +19,8 @@ import {
 } from "../credential/providers/credentialCipherProvider.js";
 import type { ISettingService } from "../setting/setting.js";
 
-const CREDENTIAL_FILE_NAME = "credentials.json";
+// 与 credentialService 同源：凭据文件已与官方 ZCode 同名文件分离（credential-store-isolation.md）。
+const CREDENTIAL_FILE_NAME = ZCODE_CREDENTIALS_FILE_NAME;
 export const PROVIDER_PROVISIONING_OAUTH_CREDENTIAL_KEYS = [
   "oauth:active_provider",
   "oauth:zai:access_token",
