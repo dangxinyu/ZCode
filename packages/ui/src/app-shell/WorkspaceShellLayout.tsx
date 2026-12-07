@@ -49,6 +49,7 @@ import { FeatureDocAnalysisDialog } from "@/feature-knowledge/FeatureDocAnalysis
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
 import { WorkspaceHeader } from "@/WorkspaceHeader.js";
 import { ExtensionPanelPageOverlay } from "@/extensionPanels/ExtensionPanelPageOverlay.js";
+import { ExtensionPanelDialogLayer } from "@/extensionPanels/ExtensionPanelDialogLayer.js";
 import { ExtensionSessionRail } from "@/extensionPanels/ExtensionSessionRails.js";
 import { WorkspaceSidebar, type SidebarFileTreeOpenRequest } from "@/WorkspaceSidebar.js";
 import { AnimatedSidePanePanel } from "@/app-shell/AnimatedSidePanePanel.js";
@@ -1705,6 +1706,11 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                   >
                     {/* 区块 3：插件全页面板浮层（sidebar-item / header-action 的宿主）。 */}
                     <ExtensionPanelPageOverlay
+                      workspacePath={workspaceAbsPath}
+                      workspaceIdentity={workspaceIdentity}
+                    />
+                    {/* 区块 3（会话右键菜单槽位）：「新增 / 打开面板」兜底条目的弹窗宿主。 */}
+                    <ExtensionPanelDialogLayer
                       workspacePath={workspaceAbsPath}
                       workspaceIdentity={workspaceIdentity}
                     />

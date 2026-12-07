@@ -1521,12 +1521,10 @@ export function SettingsPage({
                 isWindowsDesktop ? "rounded-[5px]" : "rounded-xl",
               )}
             >
-              {/* 区块 3：设置内容区的插件页浮层宿主（settings-nav-item 点击的归宿，覆盖内容区保留左侧导航）。
-                  右侧让出绝对定位的「帮助」按钮，避免关闭按钮被其遮挡。 */}
+              {/* 区块 3：设置内容区的插件页浮层宿主（settings-nav-item 点击的归宿，覆盖内容区保留左侧导航）。 */}
               <ExtensionPanelPageOverlay
                 workspacePath={activeWorkspacePath ?? ""}
                 workspaceIdentity={activeWorkspaceIdentity}
-                reservesHelpButton
               />
               {!usesInlineWindowControls ? (
                 <div

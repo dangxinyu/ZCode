@@ -23,6 +23,13 @@
 >   不能要求用户手拷目录，扩展插件要有安装机制；`plugins/install` 协议词以**扩展插件本地导入**
 >   的新语义回归（与已下线的市场安装无关；市场 / zip / 远程安装仍归区块 4）。原「场景 16」对
 >   `plugins/install` 的 Method not found 断言相应收窄（其余已删命令维持）。
+> - 第 7 版（2026-12-07，实现后同步）：`ui.panels[].location` 新增合法值
+>   **`session-context-menu`**（会话右键菜单槽位，槽位契约见区块 3 UI spec 修订记录第 25 条）；
+>   面板条目新增 **`menuEmptyLabel` / `menuEmptyLabelI18n`**（菜单文档缺失时的兜底条目文案），
+>   仅 `session-context-menu` 可声明——其他槽位声明即拒载该条目（同 layout / appearance 的
+>   fail-closed 门控），校验落 `plugins/manifest-extensions.ts` 的 `parsePanelDeclaration`，
+>   诊断码沿用 `plugin_ui_panel_declaration_invalid`。`plugins/list` 投影
+>   （`zcodePluginUiPanelSchema`，strict）同步透传两字段。
 
 ## 背景与问题
 

@@ -66,6 +66,11 @@ interface ExtensionPanelContainerProps {
    * 只影响 host/floating-* 四个方法落到哪一份实例列表。
    */
   floatingSessionId?: string | null;
+  /**
+   * 调用来源上下文（会话右键菜单等入口）：原样并入 host-info 的 context
+   * （source / taskId / taskTitle），面板据此定位自己被哪个会话唤起。
+   */
+  invocationContext?: Record<string, string>;
   className?: string;
 }
 
@@ -96,6 +101,7 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     workspaceIdentity,
     pluginService,
     sessionId,
+    invocationContext,
     onClose,
     onResize,
     instanceId,
@@ -193,6 +199,7 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
       context: {
         workspaceRoot: workspacePath,
         sessionId,
+        ...invocationContext,
       },
       theme: resolvedTheme,
       themeSnapshot: collectThemeSnapshot(),
@@ -285,6 +292,7 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     entry,
     floatingSessionId,
     instanceId,
+    invocationContext,
     locale,
     onClose,
     onResize,

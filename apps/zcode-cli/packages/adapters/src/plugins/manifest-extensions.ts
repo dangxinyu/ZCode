@@ -13,6 +13,7 @@ import type {
 import {
   EXTENSION_PANEL_APPEARANCE_MOUNT_POINTS,
   EXTENSION_PANEL_LAYOUT_MOUNT_POINTS,
+  EXTENSION_PANEL_MENU_LABEL_MOUNT_POINTS,
   isExtensionPanelAppearance,
   isExtensionPanelLayout,
   isExtensionPanelMountPointId,
@@ -260,6 +261,19 @@ function parsePanelDeclaration(
   if (record.icon !== undefined && (typeof record.icon !== "string" || !ICON_ID_PATTERN.test(record.icon))) {
     return undefined;
   }
+  // 菜单兜底条目文案：仅会话右键菜单槽位适用（其他槽位没有「打开面板」兜底条目语义，声明即拒载）。
+  if (
+    (record.menuEmptyLabel !== undefined || record.menuEmptyLabelI18n !== undefined) &&
+    !(EXTENSION_PANEL_MENU_LABEL_MOUNT_POINTS as readonly string[]).includes(record.location)
+  ) {
+    return undefined;
+  }
+  if (record.menuEmptyLabel !== undefined && (typeof record.menuEmptyLabel !== "string" || record.menuEmptyLabel.trim().length === 0)) {
+    return undefined;
+  }
+  if (record.menuEmptyLabelI18n !== undefined && !isStringRecord(record.menuEmptyLabelI18n)) {
+    return undefined;
+  }
   return {
     id,
     location: record.location,
@@ -270,6 +284,12 @@ function parsePanelDeclaration(
     ...(record.layout !== undefined ? { layout: record.layout as ExtensionPanelLayout } : {}),
     ...(record.appearance !== undefined
       ? { appearance: record.appearance as ExtensionPanelAppearance }
+      : {}),
+    ...(record.menuEmptyLabel !== undefined
+      ? { menuEmptyLabel: record.menuEmptyLabel.trim() }
+      : {}),
+    ...(record.menuEmptyLabelI18n
+      ? { menuEmptyLabelI18n: { ...(record.menuEmptyLabelI18n as Record<string, string>) } }
       : {}),
     ...(record.titleI18n ? { titleI18n: { ...(record.titleI18n as Record<string, string>) } } : {}),
     ...(record.permissions ? { permissions: [...(record.permissions as string[])] } : {}),

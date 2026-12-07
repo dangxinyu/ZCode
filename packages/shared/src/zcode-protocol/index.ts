@@ -2602,6 +2602,9 @@ export const zcodePluginUiPanelSchema = z
     permissions: z.array(z.string()).optional(),
     // 图标入口槽位（sidebar-item / header-action）的宿主内置图标 id；词表外由 UI 回退。
     icon: nonEmptyString.optional(),
+    // 会话右键菜单槽位的兜底条目文案（仅 session-context-menu 可声明，清单校验负责门控）。
+    menuEmptyLabel: nonEmptyString.optional(),
+    menuEmptyLabelI18n: z.record(z.string(), z.string()).optional(),
     // 展示范围（EXTENSION_PANEL_SCOPES 词表）：always（缺省）/ session / draft。
     scope: z.enum(EXTENSION_PANEL_SCOPES).optional(),
     // 排布（EXTENSION_PANEL_LAYOUTS 词表）：stack 可并排（缺省）/ exclusive 独占该槽位。

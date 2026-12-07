@@ -39,6 +39,7 @@ export function TaskActionMenuContent({
   onCopyTaskLogPath,
   onCopySessionId,
   onViewModelTrajectory,
+  extensionSessionMenuSlot,
 }: {
   intl: {
     formatMessage: (desc: { id: string }, values?: Record<string, string>) => string;
@@ -74,6 +75,12 @@ export function TaskActionMenuContent({
   onCopyTaskLogPath: () => void;
   onCopySessionId?: () => void;
   onViewModelTrajectory?: () => void;
+  /**
+   * 扩展插件「会话右键菜单」槽位（session-context-menu）的插槽：调用方把
+   * ExtensionSessionContextMenuSection 连同当前菜单形态的 Sub* 组件一并传入，
+   * 渲染在反馈入口之前；无扩展插件时传 null / 不传。
+   */
+  extensionSessionMenuSlot?: React.ReactNode;
 }) {
   const taskTargetActionsDisabled = disableTaskActions || disableTaskTargetActions;
 
@@ -194,6 +201,12 @@ export function TaskActionMenuContent({
           >
             {intl.formatMessage({ id: "taskList.viewModelTrajectory" })}
           </Item>
+        </>
+      ) : null}
+      {extensionSessionMenuSlot ? (
+        <>
+          <Separator />
+          {extensionSessionMenuSlot}
         </>
       ) : null}
       {onOpenTaskFeedback ? (

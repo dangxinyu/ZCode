@@ -177,6 +177,33 @@
 >       `internal`。面板按 `error.code` 给出可操作的提示（去哪里打开开关）。
 >       - 滚到底 / 没有溢出时不加遮罩。用 mask 而非盖一层底色渐变：不依赖侧栏底色变量，
 >       亮暗主题与背景图下都成立。拖动起点高度不受影响（ref 仍是滚动节点本身）。
+>   25. **会话右键菜单槽位 `session-context-menu`**（用户需求：在任务列表会话的右键菜单里挂
+>       「关联地址」子菜单——新增并命名网页地址，点名字用默认浏览器打开；设置页再管理
+>       增删改查。首个素材插件 `session-links` 随槽位一起落地）：
+>       - 清单：`location: "session-context-menu"`；新字段 `menuEmptyLabel` /
+>         `menuEmptyLabelI18n`（仅本槽位可声明，其他槽位声明即拒载该条目；区块 1 第 7 版同步）。
+>       - **槽位不挂沙箱 iframe**（lifecycle `menu`）：菜单条目 = 面板 `title`（+titleI18n）+
+>         内置图标词表 `icon`；子菜单内容由宿主经**既有 `plugins/panelData/get` RPC** 读插件
+>         自己的 plugin-data 渲染：会话条目 key = `extensionSessionMenuDataKey(panelId, taskId)`
+>         即 `${panelId}:${taskId}`，全局条目 key = `${panelId}`（渲染在会话条目前），文档
+>         schema = `pluginPanelSessionMenuDocSchema`（`{version:1, items:[{id,label,url,children?}]}`，
+>         url 仅 http/https；children 递归子菜单；单层 ≤32 条、全树 ≤64 条、深度 ≤5——超限 /
+>         非法条目丢弃 + warn，坏数据按「无条目」降级，绝不阻塞原生菜单）。菜单打开时按需
+>         拉取，无 iframe、无握手超时面。
+>       - 点击语义两类：链接条目 → 宿主 `IPlatformService.openExternal`（与面板 open-external
+>         同一条协议边界，仅 http/https）；兜底条目（子菜单尾部固定一条，文案 =
+>         `menuEmptyLabel` ?? 宿主 i18n「打开面板」）→ **Dialog 弹窗**（用户拍板：菜单动作是
+>         眼前一个小窗，不盖会话区；`extensionPanelDialogStore` + `ExtensionPanelDialogLayer`
+>         挂在会话 frame，窗内挂同一个沙箱容器，桥握手 / 能力面与全页浮层同轨；sidebar-item /
+>         header-action 的全页浮层不受影响）。弹窗与全页浮层的 open 请求都带 `invocationContext`
+>         （`{source:"context-menu", taskId, taskTitle}`），原样并入 host-info 的 context
+>         （需 workspace-context 权限，与既有 context 同规则下发），面板据此定位被哪个会话
+>         唤起；字段可选，对其他槽位零影响。
+>       - 调用方两处：任务列表右键菜单（TaskListItemContextMenu，ContextMenuSub）与工作区
+>         头部「更多」菜单（WorkspaceHeaderSections，DropdownMenuSub）；编排子任务列表暂不接。
+>       - 开关治理：只受全局「界面部件」开关过滤（useExtensionPanels 投影层），不进会话层
+>         Dock（菜单条目轻量、无常驻 iframe，不设会话级开关）。停用 / 卸载插件后条目随
+>         投影立即消失（U3-7 同语义）。
 
 ## 背景与问题
 

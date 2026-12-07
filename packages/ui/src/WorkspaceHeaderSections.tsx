@@ -23,8 +23,12 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu.js";
+import { ExtensionSessionContextMenuSection } from "@/extensionPanels/ExtensionSessionContextMenuSection.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
   formatRemoteWorkspaceDisplayLabel,
@@ -709,6 +713,21 @@ export function WorkspaceHeaderTitleSection({
                         });
                       }
                     : undefined
+                }
+                extensionSessionMenuSlot={
+                  resolvedTaskActionTaskId ? (
+                    <ExtensionSessionContextMenuSection
+                      workspacePath={workspaceAbsPath}
+                      workspaceIdentity={workspaceIdentity}
+                      taskId={resolvedTaskActionTaskId}
+                      taskTitle={activeTaskMeta?.title ?? activeTaskTitle}
+                      Item={DropdownMenuItem}
+                      Separator={DropdownMenuSeparator}
+                      Sub={DropdownMenuSub}
+                      SubTrigger={DropdownMenuSubTrigger}
+                      SubContent={DropdownMenuSubContent}
+                    />
+                  ) : null
                 }
               />
             </DropdownMenuContent>

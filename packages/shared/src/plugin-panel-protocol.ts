@@ -26,6 +26,10 @@ export const EXTENSION_PANEL_MOUNT_POINT_IDS = [
   "session-right-rail",
   // 顶部 Dock：当前会话可用插件的开关（ExtensionSessionDock），面板投影不直接挂在此槽位。
   "top-bar-strip",
+  // 会话右键菜单槽位：任务列表项右键 / 头部「更多」菜单里的插件条目（含二级子菜单）。
+  // 菜单本身不挂沙箱 iframe——条目内容由插件经 plugin-data 存储的菜单文档驱动（见
+  // pluginPanelSessionMenuDocSchema），点击「打开面板」类条目才以全页浮层挂载面板容器。
+  "session-context-menu",
   // 新建任务页专属（与 composer-strip 独立——不同位置可以是不同功能，用户拍板）：
   // 问候语下方与「编排任务」标识同排的胶囊；输入框下方与快捷入口同排的芯片。
   "draft-capsule",
@@ -40,8 +44,8 @@ export interface ExtensionPanelMountPoint {
   id: ExtensionPanelMountPointId;
   /** 承载端：desktop=桌面 app；web-mobile=Web / 手机 Web。 */
   surfaces: readonly ("desktop" | "web-mobile")[];
-  /** 容器形态：tab=Side Pane 标签；detail=设置详情卡；page=主导航全页面板；strip=条带；action=图标动作按钮（点击开插件页）；rail=留白常驻挂件轨。 */
-  lifecycle: "tab" | "detail" | "page" | "strip" | "action" | "rail" | "floating";
+  /** 容器形态：tab=Side Pane 标签；detail=设置详情卡；page=主导航全页面板；strip=条带；action=图标动作按钮（点击开插件页）；rail=留白常驻挂件轨；menu=菜单条目（点击执行动作，不在槽位挂 iframe）。 */
+  lifecycle: "tab" | "detail" | "page" | "strip" | "action" | "rail" | "floating" | "menu";
 }
 
 export const EXTENSION_PANEL_MOUNT_POINTS: readonly ExtensionPanelMountPoint[] = [
@@ -75,6 +79,7 @@ export const EXTENSION_PANEL_MOUNT_POINTS: readonly ExtensionPanelMountPoint[] =
   { id: "sidebar-bottom-action", surfaces: ["desktop"], lifecycle: "action" },
   { id: "session-left-rail", surfaces: ["desktop"], lifecycle: "rail" },
   { id: "session-right-rail", surfaces: ["desktop"], lifecycle: "rail" },
+  { id: "session-context-menu", surfaces: ["desktop", "web-mobile"], lifecycle: "menu" },
   { id: "top-bar-strip", surfaces: ["desktop"], lifecycle: "strip" },
   { id: "draft-capsule", surfaces: ["desktop", "web-mobile"], lifecycle: "strip" },
   { id: "draft-shortcut", surfaces: ["desktop", "web-mobile"], lifecycle: "strip" },
@@ -186,6 +191,61 @@ export const EXTENSION_PANEL_APPEARANCE_MOUNT_POINTS = [
 export function isExtensionPanelAppearance(value: string): value is ExtensionPanelAppearance {
   return (EXTENSION_PANEL_APPEARANCES as readonly string[]).includes(value);
 }
+
+// ── session-context-menu 槽位：菜单文档（plugin-data 存储契约）──
+// 插件把菜单条目写进自己的 plugin-data，宿主按 key 读取后渲染子菜单（槽位本身不挂 iframe）：
+// - 会话条目：key = `${panelId}:${taskId}`，只在该会话的菜单出现；
+// - 全局条目：key = `${panelId}`，对所有会话生效（渲染在会话条目之前）。
+// 读取失败 / 校验不过按「无条目」处理：菜单仍渲染宿主兜底的「打开面板」条目，坏数据不打断原生菜单。
+
+/** 会话条目 key 的拼接约定（宿主与插件双端共同引用，禁止各自手拼漂移）。 */
+export function extensionSessionMenuDataKey(panelId: string, taskId: string): string {
+  return `${panelId}:${taskId}`;
+}
+
+/** 菜单条目单层最大数量（每层独立计数；总量另设上限防深树刷屏）。 */
+export const EXTENSION_SESSION_MENU_MAX_ITEMS_PER_LEVEL = 32;
+/** 菜单文档全树条目总量上限。 */
+export const EXTENSION_SESSION_MENU_MAX_ITEMS_TOTAL = 64;
+/** 子菜单嵌套层级上限（含根层；「层级不限」在 UI 上仍要有个防环/防炸的硬界）。 */
+export const EXTENSION_SESSION_MENU_MAX_DEPTH = 5;
+export const EXTENSION_SESSION_MENU_LABEL_MAX = 120;
+export const EXTENSION_SESSION_MENU_URL_MAX = 2048;
+export const EXTENSION_SESSION_MENU_ITEM_ID_MAX = 128;
+
+/** 子菜单条目：url 存在 = 链接（宿主用默认浏览器打开）；children 非空 = 分组（递归子菜单）。 */
+export const pluginPanelSessionMenuItemSchema: z.ZodType<PluginPanelSessionMenuItem> = z.lazy(
+  () =>
+    z
+      .object({
+        id: z.string().min(1).max(EXTENSION_SESSION_MENU_ITEM_ID_MAX),
+        label: z.string().min(1).max(EXTENSION_SESSION_MENU_LABEL_MAX),
+        url: z.string().min(1).max(EXTENSION_SESSION_MENU_URL_MAX).optional(),
+        children: z.array(pluginPanelSessionMenuItemSchema).optional(),
+      })
+      .strict(),
+);
+
+export interface PluginPanelSessionMenuItem {
+  id: string;
+  label: string;
+  url?: string;
+  children?: PluginPanelSessionMenuItem[];
+}
+
+export const pluginPanelSessionMenuDocSchema = z
+  .object({
+    version: z.literal(1),
+    items: z.array(pluginPanelSessionMenuItemSchema).max(EXTENSION_SESSION_MENU_MAX_ITEMS_PER_LEVEL),
+  })
+  .strict();
+export type PluginPanelSessionMenuDoc = z.infer<typeof pluginPanelSessionMenuDocSchema>;
+
+/** menuEmptyLabel 字段仅适用于会话右键菜单槽位（其他槽位没有「菜单兜底条目」语义，声明即拒载）。 */
+export const EXTENSION_PANEL_MENU_LABEL_MOUNT_POINTS = [
+  "session-context-menu",
+] as const satisfies readonly ExtensionPanelMountPointId[];
+
 
 function unusedIsExtensionPanelLayout(value: string): value is ExtensionPanelLayout {
   return (EXTENSION_PANEL_LAYOUTS as readonly string[]).includes(value);

@@ -27,6 +27,7 @@ export function TaskListItemContextMenu({
   onViewModelTrajectory,
   disableTaskActions = false,
   disabledReason,
+  extensionSessionMenuSlot,
 }: {
   intl: {
     formatMessage: (desc: { id: string }, values?: Record<string, string>) => string;
@@ -57,6 +58,8 @@ export function TaskListItemContextMenu({
   onViewModelTrajectory?: () => void;
   disableTaskActions?: boolean;
   disabledReason?: string;
+  /** 扩展插件「会话右键菜单」槽位插槽（渲染在反馈入口之前），见 TaskActionMenuContent。 */
+  extensionSessionMenuSlot?: React.ReactNode;
 }) {
   return (
     <ContextMenuContent className="w-52">
@@ -84,6 +87,7 @@ export function TaskListItemContextMenu({
         onViewModelTrajectory={onViewModelTrajectory}
         disableTaskActions={disableTaskActions}
         disabledReason={disabledReason}
+        extensionSessionMenuSlot={extensionSessionMenuSlot}
       />
     </ContextMenuContent>
   );

@@ -220,6 +220,12 @@ export interface PluginUiPanelDeclaration {
    * EXTENSION_PANEL_ICONS）；只校验格式，词表外 id 由 UI 投影回退，不拒载面板。
    */
   icon?: string;
+  /**
+   * 会话右键菜单槽位（session-context-menu）的兜底条目文案：菜单文档缺失 / 为空时
+   * 子菜单里仍渲染这一条（点击打开本面板）。仅该槽位可声明，其他槽位声明即拒载。
+   */
+  menuEmptyLabel?: string;
+  menuEmptyLabelI18n?: Record<string, string>;
   /** 词表由区块 3 的 spec 定义，区块 1 只约束格式。 */
   permissions?: string[];
 }

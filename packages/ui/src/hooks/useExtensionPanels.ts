@@ -45,6 +45,9 @@ export interface ExtensionPanelProjection {
   logo?: string;
   /** 悬浮窗外观（缺省 window）：window 带宿主外壳 / bare 无边框多实例。 */
   appearance: ExtensionPanelAppearance;
+  /** 会话右键菜单槽位的兜底条目文案（菜单文档缺失 / 为空时渲染）；缺席用宿主 i18n。 */
+  menuEmptyLabel?: string;
+  menuEmptyLabelI18n?: Record<string, string>;
 }
 
 export function resolveExtensionPanelTitle(
@@ -98,6 +101,10 @@ export function useExtensionPanels(
               : "window",
           ...(panel.icon !== undefined ? { icon: panel.icon } : {}),
           ...(plugin.ui.logo ? { logo: plugin.ui.logo } : {}),
+          ...(panel.menuEmptyLabel !== undefined ? { menuEmptyLabel: panel.menuEmptyLabel } : {}),
+          ...(panel.menuEmptyLabelI18n
+            ? { menuEmptyLabelI18n: { ...panel.menuEmptyLabelI18n } }
+            : {}),
         });
       }
     }

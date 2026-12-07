@@ -63,11 +63,12 @@ interface ExtensionPanelBridgeOptions {
   pluginId: string;
   panelId: string;
   capabilities: readonly ExtensionUiPermission[];
-  /** workspace-context 权限授予时才携带路径字段（U3-11）。 */
+  /** workspace-context 权限授予时才携带路径字段（U3-11）；调用来源附加键（taskId 等）同规则。 */
   context: {
     workspaceRoot?: string;
     workingDirectory?: string;
     sessionId?: string;
+    [key: string]: string | undefined;
   };
   /** 无边框悬浮实例文档专有：随 host-info 下发，面板据此区分自己这个实例。 */
   instanceId?: string;

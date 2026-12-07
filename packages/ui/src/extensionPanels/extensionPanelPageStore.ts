@@ -16,6 +16,12 @@ interface ExtensionPanelPageRequest {
   permissions: readonly ExtensionUiPermission[];
   rootPath: string;
   icon?: string;
+  /**
+   * 调用来源上下文（会话右键菜单等入口）：
+   * 原样并入面板 host-info 的 context（source / taskId / taskTitle），面板据此定位自己
+   * 被哪个会话唤起。缺省 = 无调用上下文（普通入口打开）。
+   */
+  invocationContext?: Record<string, string>;
 }
 
 export function extensionPanelPageKey(pluginId: string, panelId: string): string {
