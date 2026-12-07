@@ -7,10 +7,15 @@ import type {
   BrowserCommandResult,
   BrowserRecordingArtifact,
 } from "@zcode/shared";
+import { createIabBrowserBackendDescriptor } from "./iabBrowserBackendDescriptor.js";
 
 /**
  * host↔main browser 执行桥。host 侧把一条命令经 parentPort 发给 main（WebContentsView+CDP 执行），
  * 按 requestId 关联回传结果。仿 createFullFeedbackLogArchiveViaMain 的 pending map 模式。
+ *
+ * 发现列表：iab descriptor 本地合成；动态后端（Chrome 扩展桥）经 BrowserListRequest 一次
+ * 有界往返向 main 询问，失败/超时按空列表合并（扩展桥故障不得阻断 browser-use）。
+ * 执行：内置浏览器命令带本桥 id/代次；扩展后端命令带原 id/代次转交 main 按 id 分流。
  *
  * 设计成可注入 postMessage + 无全局依赖，便于单测（假 parentPort）。
  */
@@ -29,6 +34,18 @@ interface BrowserExecuteRequestMessage {
   clientMode: BrowserClientMode;
   sessionContext: "live" | "cached";
   command: BrowserCommand;
+}
+
+interface BrowserListRequestMessage {
+  type: typeof HostResponseTypes.BrowserListRequest;
+  requestId: string;
+}
+
+type BrowserBridgeRequestMessage = BrowserExecuteRequestMessage | BrowserListRequestMessage;
+
+interface BrowserListResultMessage {
+  requestId: string;
+  browsers: BrowserBackendDescriptor[];
 }
 
 interface BrowserExecuteResultMessage {
@@ -52,6 +69,8 @@ interface PendingEntry {
  * 收尾、图片归一化和结构化错误返回留下余量，不能让两层 deadline 同时竞争。
  */
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** 发现列表往返预算：列表只用于 discovery 投影，不能让扩展桥无响应拖垮整个 list。 */
+const DEFAULT_LIST_TIMEOUT_MS = 2_000;
 
 function mayHaveSideEffects(command: BrowserCommand): boolean {
   if (command.method === "playwright" && command.action.name === "locator") {
@@ -92,6 +111,16 @@ function mayHaveSideEffects(command: BrowserCommand): boolean {
   ].includes(command.method);
 }
 
+/**
+ * Chrome 扩展桥的 browserId 前缀，必须与 main 的 ChromeExtensionBrowserBackend.isExtensionBrowserId
+ * 保持同口径：host 据此把扩展后端的命令原样转交 main 分流。
+ */
+const EXTENSION_BROWSER_ID_PREFIX = "extension:";
+
+function isExtensionBrowserId(browserId: unknown): browserId is string {
+  return typeof browserId === "string" && browserId.startsWith(EXTENSION_BROWSER_ID_PREFIX);
+}
+
 interface BrowserControlMainBridge {
   list(): Promise<BrowserBackendDescriptor[]>;
   execute(input: {
@@ -110,12 +139,16 @@ interface BrowserControlMainBridge {
   }): Promise<BrowserCommandResult>;
   /** main 回传结果时由 host 消息分派调用。 */
   handleResult(message: BrowserExecuteResultMessage): Promise<void>;
+  /** main 回传动态后端发现列表时由 host 消息分派调用。 */
+  handleListResult(message: BrowserListResultMessage): void;
   dispose(): void;
 }
 
 export function createBrowserControlMainBridge(deps: {
-  postToMain: (message: BrowserExecuteRequestMessage) => void;
+  postToMain: (message: BrowserBridgeRequestMessage) => void;
   timeoutMs?: number;
+  /** 动态后端（Chrome 扩展桥）发现列表往返预算；超时按空列表处理。 */
+  listTimeoutMs?: number;
   materializeRecording?(input: {
     artifact: BrowserRecordingArtifact;
     localPath: string;
@@ -126,7 +159,10 @@ export function createBrowserControlMainBridge(deps: {
   }): Promise<BrowserRecordingArtifact>;
 }): BrowserControlMainBridge {
   const pending = new Map<string, PendingEntry>();
+  /** 动态后端列表的 pending：value 即结算回调（timer 在闭包内自理，迟到结果失效于 delete 检查）。 */
+  const pendingListRequests = new Map<string, (browsers: BrowserBackendDescriptor[]) => void>();
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const listTimeoutMs = deps.listTimeoutMs ?? DEFAULT_LIST_TIMEOUT_MS;
   const browserId = `iab:${randomUUID()}`;
   const browserGeneration = Date.now();
   const deletePendingIfCurrent = (requestId: string, entry: PendingEntry): boolean => {
@@ -134,41 +170,33 @@ export function createBrowserControlMainBridge(deps: {
     pending.delete(requestId);
     return true;
   };
-  const descriptor: BrowserBackendDescriptor = {
-    id: browserId,
-    generation: browserGeneration,
-    type: "iab",
-    name: "Don’t-think In-app Browser",
-    capabilities: {
-      // capability collection 只列 optional capability；tabs/cua/screenshot/dialog 是 core API，
-      // 不能伪装成 capability。viewport 是 Playwright-like Tab 核心 API；browser capability
-      // 当前只保留 visibility，pageAssets/cdp 未实现不暴露。
-      browser: [
-        {
-          id: "visibility",
-          description:
-            "Use to show or hide the browser to the user, and to determine the browser's current visibility. Keep browser work in the background unless the user asks to see it or live viewing is useful. When the browser should be visible, call set(true).",
-        },
-      ],
-      tab: [],
-    },
-    apiSupportOverrides: {
-      "BrowserUser.claimTab": true,
-      "Tabs.finalize": true,
-      "Tab.markDeliverable": true,
-      "Tab.markHandoff": true,
-      "BrowserRecordingAPI.start": true,
-      "BrowserRecordingAPI.status": true,
-      "BrowserRecordingAPI.cancel": true,
-    },
-    metadata: {
-      provider: "zcode-desktop-iab",
-    },
-  };
+  /** 动态后端发现列表：一次有界往返。超时/失败都按空列表结算——扩展桥没起来或卡死时，discovery 仍要返回 iab。 */
+  const requestExtensionDescriptors = (): Promise<BrowserBackendDescriptor[]> =>
+    new Promise((resolve) => {
+      const requestId = randomUUID();
+      const timer = setTimeout(() => {
+        if (pendingListRequests.delete(requestId)) resolve([]);
+      }, listTimeoutMs);
+      pendingListRequests.set(requestId, (browsers) => {
+        clearTimeout(timer);
+        resolve(browsers);
+      });
+      try {
+        deps.postToMain({ type: HostResponseTypes.BrowserListRequest, requestId });
+      } catch {
+        clearTimeout(timer);
+        pendingListRequests.delete(requestId);
+        resolve([]);
+      }
+    });
+
+  const descriptor = createIabBrowserBackendDescriptor(browserId, browserGeneration);
 
   return {
     async list(): Promise<BrowserBackendDescriptor[]> {
-      return [descriptor];
+      // iab descriptor 本地合成（与 main 无往返）；扩展桥等动态后端走一次有界往返。
+      const extensions = await requestExtensionDescriptors();
+      return [descriptor, ...extensions];
     },
 
     async execute({
@@ -185,7 +213,15 @@ export function createBrowserControlMainBridge(deps: {
       sessionContext = "live",
       command,
     }): Promise<BrowserCommandResult> {
-      if (requestedBrowserId && requestedBrowserId !== browserId) {
+      // 扩展后端的 id/代次原样转交 main：是否仍连着、代次是否过期由 main 的扩展后端判定并给出准确报错。
+      // main 只按 browserId 前缀分流，其余 id 一律当内置浏览器执行，所以别的 id 仍要在这里拒绝。
+      const extensionBrowser =
+        requestedBrowserId &&
+        requestedBrowserId !== browserId &&
+        isExtensionBrowserId(requestedBrowserId)
+          ? { browserId: requestedBrowserId, browserGeneration: requestedBrowserGeneration ?? 0 }
+          : undefined;
+      if (requestedBrowserId && requestedBrowserId !== browserId && !extensionBrowser) {
         return {
           ok: false,
           error: {
@@ -196,6 +232,7 @@ export function createBrowserControlMainBridge(deps: {
         };
       }
       if (
+        !extensionBrowser &&
         requestedBrowserGeneration !== undefined &&
         requestedBrowserGeneration !== browserGeneration
       ) {
@@ -208,6 +245,8 @@ export function createBrowserControlMainBridge(deps: {
           elapsedMs: 0,
         };
       }
+      const targetBrowserId = extensionBrowser?.browserId ?? browserId;
+      const targetBrowserGeneration = extensionBrowser?.browserGeneration ?? browserGeneration;
       const requestId = inputRequestId ?? randomUUID();
       if (pending.has(requestId)) {
         // requestId 是结果与 Promise 的 correlation key。覆盖同 key entry
@@ -247,8 +286,8 @@ export function createBrowserControlMainBridge(deps: {
             deps.postToMain({
               type: HostResponseTypes.BrowserExecuteRequest,
               requestId: cancelRequestId,
-              browserId,
-              browserGeneration,
+              browserId: targetBrowserId,
+              browserGeneration: targetBrowserGeneration,
               sessionId,
               turnId,
               workspaceKey,
@@ -289,8 +328,8 @@ export function createBrowserControlMainBridge(deps: {
           deps.postToMain({
             type: HostResponseTypes.BrowserExecuteRequest,
             requestId,
-            browserId,
-            browserGeneration,
+            browserId: targetBrowserId,
+            browserGeneration: targetBrowserGeneration,
             sessionId,
             turnId,
             workspaceKey,
@@ -380,6 +419,11 @@ export function createBrowserControlMainBridge(deps: {
       entry.resolve(message.result);
     },
 
+    /** main 回传动态后端发现列表时由 host 消息分派调用；迟到结果忽略。 */
+    handleListResult(message: BrowserListResultMessage): void {
+      pendingListRequests.get(message.requestId)?.(message.browsers);
+    },
+
     dispose(): void {
       for (const [requestId, entry] of pending) {
         if (!deletePendingIfCurrent(requestId, entry)) continue;
@@ -396,6 +440,8 @@ export function createBrowserControlMainBridge(deps: {
           elapsedMs: Date.now() - entry.startedAt,
         });
       }
+      for (const resolveList of pendingListRequests.values()) resolveList([]);
+      pendingListRequests.clear();
     },
   };
 }

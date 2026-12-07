@@ -8,6 +8,7 @@ import { z } from "zod";
 import { zcodeProcessDiagnosticSchema } from "./process-diagnostic.js";
 import { browserCommandSchema } from "./browser-use/commands.js";
 import { browserCommandResultSchema } from "./browser-use/result.js";
+import { browserBackendDescriptorSchema } from "./browser-use/backend.js";
 import { REMOTE_ASSET_INSTALL_MODES } from "./remoteAssetInstallMode.js";
 import { PROCESS_RESOURCE_CLI_LANES } from "./processResourceTelemetry.js";
 import { isKnownRemoteResourcePackageId } from "./remoteResourcePackages.js";
@@ -399,6 +400,13 @@ export const hostBrowserExecuteResultMessageSchema = z.object({
   result: browserCommandResultSchema,
 });
 
+// main → host：browser-use 动态后端（Chrome 扩展桥）发现列表结果（iab 由 host 本地合成，不在此列）。
+export const hostBrowserListResultMessageSchema = z.object({
+  type: z.literal("browser-list-result"),
+  requestId: nonEmptyStringSchema,
+  browsers: z.array(browserBackendDescriptorSchema),
+});
+
 export const hostLocalMediaPreviewPathAuthorizeResultMessageSchema = z
   .object({
     type: z.literal("local-media-preview-path-authorize-result"),
@@ -471,6 +479,7 @@ export const hostIncomingMessageSchema = z.discriminatedUnion("type", [
   hostCronRunMessageSchema,
   hostOffPeakRunMessageSchema,
   hostBrowserExecuteResultMessageSchema,
+  hostBrowserListResultMessageSchema,
   hostLocalMediaPreviewPathAuthorizeResultMessageSchema,
   hostCuaPipFocusChangedMessageSchema,
   hostProviderProvisioningExecuteMessageSchema,
@@ -844,6 +853,12 @@ export const hostOffPeakSchedulerWakeRequestResponseSchema = z.object({
   offPeakTaskId: z.string().optional(),
 });
 
+// host → main：请求 browser-use 动态后端（Chrome 扩展桥）发现列表。
+export const hostBrowserListRequestResponseSchema = z.object({
+  type: z.literal("browser-list-request"),
+  requestId: nonEmptyStringSchema,
+});
+
 // host → main：执行一条 browser-use 命令（main 用 WebContentsView+CDP 执行）。
 export const hostBrowserExecuteRequestResponseSchema = z.object({
   type: z.literal("browser-execute-request"),
@@ -970,6 +985,7 @@ export const hostResponseMessageSchema = z.discriminatedUnion("type", [
   hostSessionMessageDeliverResultResponseSchema,
   hostFeedbackLogArchiveRequestResponseSchema,
   hostBrowserExecuteRequestResponseSchema,
+  hostBrowserListRequestResponseSchema,
   hostLocalMediaPreviewPathAuthorizeRequestResponseSchema,
   hostNetworkTelemetryBatchResponseSchema,
   hostProviderProvisioningSourceChangedResponseSchema,

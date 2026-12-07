@@ -29,6 +29,7 @@ import {
   LAUNCH_MARKS_QUERY_KEY,
   RUNTIME_ZCODE_DEBUG,
   serializeLaunchMarks,
+  type BrowserBackendDescriptor,
   type RemoteTarget,
   type WorkspacePurpose,
   ZCODE_DESKTOP_CONTEXT_PROMPT_ENABLED_ENV,
@@ -222,6 +223,8 @@ export function spawnHostProcess(
       sessionContext?: "live" | "cached";
       command: unknown;
     }) => Promise<{ ok: boolean; [k: string]: unknown }>;
+    /** host → main：请求 browser-use 动态后端（Chrome 扩展桥）发现列表；缺省返回空列表。 */
+    handleBrowserListRequest?: () => Promise<BrowserBackendDescriptor[]>;
     /** Host 已完成附件授权后，由 Main 将本地视频 realpath 加入精确协议授权集合。 */
     authorizeLocalMediaPreviewPath?: (path: string) => Promise<string>;
   },
@@ -453,6 +456,23 @@ export function spawnHostProcess(
           result: commandResult,
         });
       });
+      return;
+    }
+
+    if (result.data.type === HostResponseTypes.BrowserListRequest) {
+      // browser-use：host 询问动态后端（Chrome 扩展桥）发现列表。失败回空列表，
+      // host 侧仍保留本地 iab descriptor，不能因扩展桥故障阻断 browser-use。
+      const requestId = result.data.requestId;
+      const listHandler = dependencies.handleBrowserListRequest;
+      void (listHandler ? listHandler() : Promise.resolve([] as BrowserBackendDescriptor[]))
+        .catch(() => [] as BrowserBackendDescriptor[])
+        .then((browsers) => {
+          child.postMessage({
+            type: HostMessageTypes.BrowserListResult,
+            requestId,
+            browsers,
+          });
+        });
       return;
     }
 
