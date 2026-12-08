@@ -12,6 +12,8 @@ import {
   type BrowserViewScreenshotSurfaceReadyPayload,
 } from "@zcode/shared";
 import { registerBrowserDataIpcHandlers } from "./desktopBrowserDataIpc.js";
+import { registerBrowserDevtoolsDockIpc } from "./desktopBrowserDevtoolsIpc.js";
+import { registerUserscriptFetchUrlIpc } from "./desktopUserscriptIpc.js";
 
 export type AttachBrowserGuest = (
   key: string,
@@ -267,6 +269,8 @@ export function registerDesktopBrowserIpcHandlers(
     residencyHandlers,
   );
   registerBrowserDataIpcHandlers(logger);
+  registerBrowserDevtoolsDockIpc();
+  registerUserscriptFetchUrlIpc();
 }
 
 function parseBrowserTabScope(payload: BrowserViewCloseTabRequest): BrowserViewCloseTabRequest {

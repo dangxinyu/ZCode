@@ -3,8 +3,20 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type {
   BrowserViewScreenshotSurfacePreparePayload,
   EmbeddedBrowserViewportPreference,
+  PluginPanelBrowserCommandKind,
+  PluginPanelBrowserMenuItem,
 } from "@zcode/shared";
 import { cn } from "@/components/lib/utils.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useWebElementPicker } from "@/hooks/useWebElementPicker.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -14,6 +26,13 @@ import { BrowserViewportSurface } from "@/browser-use/BrowserViewportSurface.js"
 import { BrowserViewportToolbar } from "@/browser-use/BrowserViewportToolbar.js";
 import { useBrowserResizeOperationWarning } from "@/browser-use/useBrowserResizeOperationWarning.js";
 import { useBrowserScreenshotSurfaceReady } from "@/browser-use/useBrowserScreenshotSurfaceReady.js";
+import { useBrowserNavHistoryStore } from "@/browser-use/browserNavHistoryStore.js";
+import {
+  buildUserscriptInjection,
+  parseUserscriptHeader,
+  useBrowserUserscriptStore,
+  userscriptMatchesUrl,
+} from "@/browser-use/browserUserscriptStore.js";
 import { useEmbeddedBrowserWheelChain } from "@/browser-use/useEmbeddedBrowserWheelChain.js";
 import { useDesktopZoomFactor } from "@/browser-use/useDesktopZoomFactor.js";
 import { useResponsiveBrowserViewportControl } from "@/browser-use/useResponsiveBrowserViewportControl.js";
@@ -33,6 +52,11 @@ type PendingGuestNavigationCompletion = {
   resolve: () => void;
   url: string;
 };
+
+/** 停靠式 DevTools（U3-19）默认尺寸与拖拽下限（底部调高 / 右侧调宽）。 */
+const BROWSER_DEVTOOLS_DEFAULT_HEIGHT = 320;
+const BROWSER_DEVTOOLS_DEFAULT_WIDTH = 440;
+const BROWSER_DEVTOOLS_MIN_SIZE = 120;
 
 /**
  * UnifiedBrowserView —— 统一浏览器视图（`<webview>` + CDP-on-guest 架构）。
@@ -71,6 +95,13 @@ export function UnifiedBrowserView({
   deferEmptyGuest = false,
   initialHumanViewportPreference,
   onHumanViewportPreferenceChange,
+  reportResidency = true,
+  chrome = "full",
+  commandRequest,
+  onCommandHandled,
+  onChromeStateChange,
+  browserContextMenu,
+  devtoolsSuppressed = false,
 }: {
   /** 受控视图 key（= tab.id / sessionId，agent 定位该 tab 用）。 */
   browserKey: string;
@@ -118,6 +149,42 @@ export function UnifiedBrowserView({
     preference: EmbeddedBrowserViewportPreference,
     source: HumanBrowserViewportPreferenceChangeSource,
   ) => void;
+  /**
+   * 是否向 main 上报 residency（缺省 true）。独立承载区（U3-19 插件浏览器宿主）不在
+   * side-pane tab 体系里，main 按 renderer scope 找不到 tab 会直接报错——传 false 跳过。
+   */
+  reportResidency?: boolean;
+  /**
+   * 内置 chrome 开关（U3-19 插件浏览器宿主用）："full"（缺省）渲染 BrowserToolbar；
+   * "none" 隐藏工具栏——地址栏 / 按钮由插件面板 chrome 提供，经 commandRequest 驱动。
+   */
+  chrome?: "full" | "none";
+  /** 外部指令（插件浏览器宿主经桥转发）：按 id 去重消费，navigate/back/forward/reload/stop。 */
+  commandRequest?: { id: string; kind: PluginPanelBrowserCommandKind; url?: string } | null;
+  /** 指令消费回执（去重后恰好一次）。 */
+  onCommandHandled?: (id: string) => void;
+  /** chrome 状态外推（插件浏览器宿主推回插件面板）：跟随 browserState 整帧变化。 */
+  onChromeStateChange?: (state: {
+    url: string;
+    title: string;
+    isLoading: boolean;
+    canGoBack: boolean;
+    canGoForward: boolean;
+  }) => void;
+  /**
+   * 承载区右键菜单（U3-19 插件浏览器宿主用）：传入即接管 webview 右键，渲染宿主
+   * 内置「调试工具」+ 插件注册项（browserContextMenu.pluginItems）。缺省 = 不接管，
+   * 内置浏览器行为不变。
+   */
+  browserContextMenu?: {
+    pluginItems?: PluginPanelBrowserMenuItem[];
+    onPluginMenuItemClick?: (itemId: string) => void;
+  } | null;
+  /**
+   * 原生停靠视图临时让位（U3-19）：历史抽屉等宿主 DOM 浮层打开时置 true——WebContentsView
+   * 是原生层、盖住一切 DOM，必须先撤下（容器与 DevTools 前端保留，关闭浮层即回位）。
+   */
+  devtoolsSuppressed?: boolean;
 }): React.JSX.Element {
   const platform = usePlatform();
   const { intl } = useZCodeIntl();
@@ -207,6 +274,13 @@ export function UnifiedBrowserView({
 
   // dom-ready 前排队的导航 URL；webview 就绪后统一 loadURL（<webview> 的 src 只在首挂生效）。
   const pendingUrlRef = useRef<string | null>(null);
+  /**
+   * guest 首挂 bootstrap src（挂载期冻结，U3-19）：只在排队首航 / guest 重建时更新一次。
+   * 绝不能在渲染期从 pendingUrlRef 现算——pending 在 dom-ready 即清空，后续任何重渲染都会
+   * 让 React 改写 webview 的 src 属性，而 Electron 对 src 属性变更会重新导航，加载好的页面
+   * 会被「自己送回」about:blank（用户实测：历史条目加载完成后自动跳空白页）。
+   */
+  const guestBootstrapSrcRef = useRef<string | undefined>(undefined);
   const lastRequestedUrlRef = useRef<string | null>(null);
   // 已消费的 initialUrl / navigationRequest，避免重复导航。
   const lastAppliedInitialUrlRef = useRef<string | null>(null);
@@ -438,6 +512,12 @@ export function UnifiedBrowserView({
     }
   }, []);
 
+  // 用户脚本注入经 ref 最新值调用（声明在事件 effect 之前，避免 TDZ）：
+  // 实现在下方「用户脚本引擎」段，每渲染刷新。
+  const injectUserscriptsRef = useRef<(target: ElectronWebviewTag, pageUrl: string) => void>(
+    () => {},
+  );
+
   // ---- webview 事件接线 + did-attach 上报 guestId ----
   useEffect(() => {
     if (!webview) return;
@@ -468,6 +548,17 @@ export function UnifiedBrowserView({
         const pendingCompletion = pendingGuestNavigationCompletionRef.current;
         pendingUrlRef.current = null;
         setBrowserState((prev) => ({ ...prev, isReady: true }));
+        // bootstrap src 直载首航：dom-ready 时已提交且无重定向（committed === pending）则
+        // 跳过重复 loadURL——否则历史里会出现 about:blank / 双份首航条目；重定向或 src
+        // 未生效时回退命令式 loadURL。
+        const committedUrl = safeWebviewCall(() => webview.getURL(), "", () => {});
+        if (committedUrl === pending) {
+          guestRecoveryInProgressRef.current = false;
+          syncBrowserState(webview);
+          injectUserscriptsRef.current(webview, committedUrl);
+          completePendingGuestNavigation(pendingCompletion);
+          return;
+        }
         void (async () => {
           try {
             await webview.loadURL(pending);
@@ -490,6 +581,8 @@ export function UnifiedBrowserView({
       }
       guestRecoveryInProgressRef.current = false;
       syncBrowserState(webview);
+      // 用户脚本注入：每次新文档加载（dom-ready）按 @match 匹配执行一次。
+      injectUserscriptsRef.current(webview, safeWebviewCall(() => webview.getURL(), "", () => {}));
     };
 
     const handleDidStartLoading = () => {
@@ -596,6 +689,7 @@ export function UnifiedBrowserView({
         }
 
         pendingUrlRef.current = recoveryUrl;
+        guestBootstrapSrcRef.current = recoveryUrl ?? undefined;
         lastRequestedUrlRef.current = null;
         lastAppliedInitialUrlRef.current = null;
         lastReportedGuestRef.current = null;
@@ -674,6 +768,9 @@ export function UnifiedBrowserView({
 
   useEffect(() => {
     const effectiveWorkspaceKey = workspaceKey ?? (workspaceIdentity?.trim() || workspacePath);
+    // 独立承载区（U3-19）不在 side-pane tab 体系里，residency 协调器按 renderer scope
+    // 找不到该 tab 会整体报错——直接不上报（attach 上报保留，CDP 面不受影响）。
+    if (!reportResidency) return;
     if (!effectiveWorkspaceKey || !sessionId) return;
     const restoreUrl =
       browserState.currentUrl && browserState.currentUrl !== DEFAULT_BROWSER_URL
@@ -712,6 +809,7 @@ export function UnifiedBrowserView({
     isVisible,
     platform,
     remoteSessionId,
+    reportResidency,
     sessionId,
     workspaceKey,
     workspaceIdentity,
@@ -733,6 +831,7 @@ export function UnifiedBrowserView({
       }
 
       pendingUrlRef.current = recoveryUrl;
+      guestBootstrapSrcRef.current = recoveryUrl ?? undefined;
       lastRequestedUrlRef.current = null;
       lastAppliedInitialUrlRef.current = null;
       lastReportedGuestRef.current = null;
@@ -815,6 +914,7 @@ export function UnifiedBrowserView({
       lastRequestedUrlRef.current = nextUrl;
 
       if (!webview || !browserState.isReady) {
+        guestBootstrapSrcRef.current = nextUrl;
         pendingUrlRef.current = nextUrl;
         if (navigationTakenOver) await navigationTakenOver;
         return;
@@ -924,6 +1024,281 @@ export function UnifiedBrowserView({
     });
   }, [browserState.isReady, platform, runWebviewAction, webview]);
 
+  // ---- 承载区右键菜单（U3-19）：宿主接管 webview 右键，内置调试工具 + 插件注册项 ----
+  const [browserContextMenuState, setBrowserContextMenuState] = useState<{
+    anchorX: number;
+    anchorY: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!browserContextMenu) return;
+    const node = webview;
+    if (!node) return;
+    const listener = (event: ElectronWebviewContextMenuEvent) => {
+      const params = event.params;
+      // 坐标语义（CDP 合成右键实测校准 2026-12-08）：webview 的 context-menu params 是
+      // **窗口视口坐标**（guest 内坐标 + 承载区在窗口内的偏移），不是元素相对坐标——
+      // 直接用作 fixed 锚点，叠加 getBoundingClientRect 会双倍偏移（菜单弹到点击点右下方）。
+      const anchorX = Math.min(Math.max(params.x, 8), window.innerWidth - 220);
+      const anchorY = Math.min(Math.max(params.y, 8), window.innerHeight - 160);
+      setBrowserContextMenuState({ anchorX, anchorY });
+    };
+    node.addEventListener("context-menu", listener);
+    // guest 内的点击不产生宿主 DOM 事件，Radix 的 outside-click 关不掉菜单。实测（CDP 探针
+    // 2026-12-08）guest 抢焦点时宿主 document 会收到 focusin（target=webview 元素）——
+    // document 级捕获监听：焦点落在菜单内容之外即收起（含 guest / 承载区之外任何位置）；
+    // 再次右键 = 先 focusin 收起、后 context-menu 重开到新位置，行为正确。
+    const dismissListener = (event: FocusEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-slot="dropdown-menu-content"]')) {
+        return;
+      }
+      setBrowserContextMenuState(null);
+    };
+    // webview 获焦只派发不冒泡的 focus（实测无 focusin）——两个都挂。
+    document.addEventListener("focus", dismissListener, true);
+    document.addEventListener("focusin", dismissListener, true);
+    return () => {
+      node.removeEventListener("context-menu", listener);
+      document.removeEventListener("focus", dismissListener, true);
+      document.removeEventListener("focusin", dismissListener, true);
+    };
+  }, [browserContextMenu, webview]);
+  // 调试工具走停靠式（U3-19）：webview guest 的 DevTools 只支持独立窗口（Electron #5094），
+  // main 经 setDevToolsWebContents 把前端装进自建 WebContentsView，本组件只出占位与开关。
+  const [devtoolsDocked, setDevtoolsDocked] = useState(false);
+  const [devtoolsSide, setDevtoolsSide] = useState<"bottom" | "right">("bottom");
+  const [devtoolsHeight, setDevtoolsHeight] = useState(BROWSER_DEVTOOLS_DEFAULT_HEIGHT);
+  const [devtoolsWidth, setDevtoolsWidth] = useState(BROWSER_DEVTOOLS_DEFAULT_WIDTH);
+  const handleContextMenuHardReload = useCallback(() => {
+    setBrowserContextMenuState(null);
+    const node = webview;
+    if (!node || !browserState.isReady) return;
+    // 大刷新：忽略 HTTP 缓存重新拉取（persist 分区的磁盘缓存不清除，仅本次绕过）。
+    runWebviewAction(() => node.reloadIgnoringCache());
+  }, [browserState.isReady, runWebviewAction, webview]);
+  // 已在同侧打开 → 关闭；否则切到该侧（保持打开状态）。
+  const handleContextMenuDevtoolsToggle = useCallback(
+    (side: "bottom" | "right") => {
+      setBrowserContextMenuState(null);
+      if (devtoolsDocked && devtoolsSide === side) {
+        setDevtoolsDocked(false);
+        return;
+      }
+      setDevtoolsSide(side);
+      setDevtoolsDocked(true);
+    },
+    [devtoolsDocked, devtoolsSide],
+  );
+  const handleContextMenuPluginItem = useCallback(
+    (itemId: string) => {
+      setBrowserContextMenuState(null);
+      browserContextMenu?.onPluginMenuItemClick?.(itemId);
+    },
+    [browserContextMenu],
+  );
+
+  // 浏览历史（U3-19）：url / 标题变化即记录（含 SPA 路由跳转）；仅插件浏览器表面入史，
+  // 内置浏览器 / agent tab 不进历史。持久化在 browserNavHistoryStore（localStorage），
+  // 呈现与清删在宿主历史抽屉（ExtensionBrowserPageOverlay），右键菜单只管调试工具与插件项。
+  const recordNavHistory = useBrowserNavHistoryStore((state) => state.record);
+  useEffect(() => {
+    if (!browserContextMenu) return;
+    if (!browserState.currentUrl) return;
+    recordNavHistory(browserState.currentUrl, browserState.title);
+  }, [browserContextMenu, browserState.currentUrl, browserState.title, recordNavHistory]);
+
+  // 用户脚本引擎（U3-19 一期）：dom-ready 按 @match 匹配注入启用脚本（仅插件浏览器表面；
+  // 内置浏览器 / agent tab 不注入）。GM_* 简版 shim 由 buildUserscriptInjection 打包。
+  // 经 injectUserscriptsRef 供上方事件 effect 调用（ref 最新值模式，避免声明顺序 TDZ）。
+  injectUserscriptsRef.current = (target: ElectronWebviewTag, pageUrl: string) => {
+    if (!browserContextMenu) return;
+    if (!/^https?:/i.test(pageUrl)) return;
+    const matched = useBrowserUserscriptStore
+      .getState()
+      .entries.filter(
+        (entry) =>
+          entry.enabled &&
+          userscriptMatchesUrl(parseUserscriptHeader(entry.code), pageUrl),
+      );
+    for (const script of matched) {
+      const injection = buildUserscriptInjection(script.id, script.code, script.gmValues ?? {});
+      void target.executeJavaScript(injection, true).catch(() => {
+        // 页面导航竞态下注入失败静默：下次导航会再试
+      });
+    }
+  };
+
+  // GM 写回回收：轮询页面内 __zcGmQueue（shim 写操作先入队），回收后清空并持久化到宿主。
+  useEffect(() => {
+    if (!browserContextMenu) return;
+    const timer = window.setInterval(() => {
+      if (!webview) return;
+      void webview
+        .executeJavaScript(
+          "(function () { if (!window.__zcGmQueue || !window.__zcGmQueue.length) return null; return window.__zcGmQueue.splice(0); })()",
+          true,
+        )
+        .then((writes) => {
+          if (!Array.isArray(writes)) return;
+          const applyGmWrite = useBrowserUserscriptStore.getState().applyGmWrite;
+          for (const write of writes) {
+            if (
+              write &&
+              typeof write === "object" &&
+              typeof (write as { scriptId?: unknown }).scriptId === "string" &&
+              typeof (write as { key?: unknown }).key === "string"
+            ) {
+              const typed = write as { scriptId: string; key: string; value?: unknown; deleted?: boolean };
+              applyGmWrite(typed.scriptId, typed.key, typed.value, typed.deleted === true);
+            }
+          }
+        })
+        .catch(() => {
+          // 未附加 / 导航竞态静默
+        });
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [browserContextMenu, webview]);
+
+  // ---- 停靠式 DevTools（U3-19）：占位区窗口边界随布局变化同步 main + 分隔条拖拽调高 ----
+  const [devtoolsAreaEl, setDevtoolsAreaEl] = useState<HTMLDivElement | null>(null);
+  const devtoolsResizeStateRef = useRef<{
+    axis: "x" | "y";
+    start: number;
+    startSize: number;
+  } | null>(null);
+  const handleDevtoolsResizeStart = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      devtoolsResizeStateRef.current =
+        devtoolsSide === "bottom"
+          ? { axis: "y", start: event.clientY, startSize: devtoolsHeight }
+          : { axis: "x", start: event.clientX, startSize: devtoolsWidth };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    [devtoolsHeight, devtoolsSide, devtoolsWidth],
+  );
+  const handleDevtoolsResizeMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const resizeState = devtoolsResizeStateRef.current;
+    if (!resizeState) return;
+    // 分隔条朝页面方向：底部面板向上拖 = 增高，右侧面板向左拖 = 增宽。
+    const delta =
+      resizeState.axis === "y"
+        ? resizeState.start - event.clientY
+        : resizeState.start - event.clientX;
+    const maxSize =
+      resizeState.axis === "y" ? window.innerHeight - 200 : window.innerWidth - 320;
+    const next = Math.min(
+      Math.max(resizeState.startSize + delta, BROWSER_DEVTOOLS_MIN_SIZE),
+      Math.max(maxSize, BROWSER_DEVTOOLS_MIN_SIZE),
+    );
+    if (resizeState.axis === "y") setDevtoolsHeight(next);
+    else setDevtoolsWidth(next);
+  }, []);
+  const handleDevtoolsResizeEnd = useCallback(() => {
+    devtoolsResizeStateRef.current = null;
+  }, []);
+  const dockedGuestIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    const dockApi = platform.browserDevtoolsDock;
+    if (!webview || !dockApi) return;
+    let guestId: number;
+    try {
+      guestId = webview.getWebContentsId();
+    } catch {
+      return; // did-attach 前 getWebContentsId 会抛错；占位区可交互时 guest 必已就绪
+    }
+    if (!devtoolsDocked || !isVisible || !devtoolsAreaEl || devtoolsSuppressed) {
+      if (dockedGuestIdRef.current !== null) {
+        dockApi({
+          webContentsId: dockedGuestIdRef.current,
+          docked: false,
+          bounds: null,
+        });
+        dockedGuestIdRef.current = null;
+      }
+      return;
+    }
+    dockedGuestIdRef.current = guestId;
+    const syncBounds = () => {
+      const rect = devtoolsAreaEl.getBoundingClientRect();
+      dockApi({
+        webContentsId: guestId,
+        docked: true,
+        bounds: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      });
+    };
+    syncBounds();
+    const observer = new ResizeObserver(syncBounds);
+    observer.observe(devtoolsAreaEl);
+    window.addEventListener("resize", syncBounds);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncBounds);
+    };
+  }, [
+    devtoolsAreaEl,
+    devtoolsDocked,
+    devtoolsHeight,
+    devtoolsSuppressed,
+    devtoolsWidth,
+    isVisible,
+    platform,
+    webview,
+  ]);
+  // 组件卸载（换 browser 面板 / 页面销毁）：撤下原生停靠视图，防残影盖住窗口。
+  useEffect(
+    () => () => {
+      const guestId = dockedGuestIdRef.current;
+      if (guestId !== null) {
+        void platform.browserDevtoolsDock?.({ webContentsId: guestId, docked: false, bounds: null });
+      }
+    },
+    [platform],
+  );
+
+  // ---- 外部指令（U3-19 插件浏览器宿主经桥转发）：navigate/back/forward/reload/stop ----
+  const lastHandledCommandIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!commandRequest) return;
+    if (lastHandledCommandIdRef.current === commandRequest.id) return;
+    lastHandledCommandIdRef.current = commandRequest.id;
+    if (commandRequest.kind === "navigate" && commandRequest.url) {
+      void openUrl(commandRequest.url, "request");
+    } else if (commandRequest.kind === "back") {
+      handleGoBack();
+    } else if (commandRequest.kind === "forward") {
+      handleGoForward();
+    } else if (commandRequest.kind === "reload") {
+      handleReload();
+    } else if (commandRequest.kind === "stop") {
+      runWebviewAction(() => webview?.stop());
+    }
+    onCommandHandled?.(commandRequest.id);
+  }, [
+    commandRequest,
+    handleGoBack,
+    handleGoForward,
+    handleReload,
+    onCommandHandled,
+    openUrl,
+    runWebviewAction,
+    webview,
+  ]);
+
+  // ---- chrome 状态外推（插件浏览器宿主把它整帧推回插件面板）----
+  const onChromeStateChangeRef = useRef(onChromeStateChange);
+  onChromeStateChangeRef.current = onChromeStateChange;
+  useEffect(() => {
+    onChromeStateChangeRef.current?.({
+      url: browserState.currentUrl,
+      title: browserState.title,
+      isLoading: browserState.isLoading,
+      canGoBack: browserState.canGoBack,
+      canGoForward: browserState.canGoForward,
+    });
+  }, [browserState]);
+
   const handleTogglePicker = useCallback(() => {
     if (!webview || !browserState.isReady) return;
     void toggleWebElementPicking().catch((error: unknown) => {
@@ -1002,6 +1377,8 @@ export function UnifiedBrowserView({
     !hasNavigated && !browserState.isLoading && !browserState.errorMessage;
   const shouldMountWebview =
     !deferEmptyGuest || isResidencyRestore || hasNavigated || hasInitialNavigation;
+  // bootstrap src 读 guestBootstrapSrcRef（挂载期冻结，见声明处注释）——渲染期现算会让
+  // React 在后续渲染改写 src 属性，触发 guest 重新导航。
   const prevShouldMountWebviewRef = useRef(shouldMountWebview);
   useEffect(() => {
     const previous = prevShouldMountWebviewRef.current;
@@ -1024,23 +1401,25 @@ export function UnifiedBrowserView({
         "h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background",
       )}
     >
-      <BrowserToolbar
-        addressValue={addressValue}
-        browserState={browserState}
-        formatMessage={intl.formatMessage}
-        onAddressChange={setAddressValue}
-        onGoBack={handleGoBack}
-        onGoForward={handleGoForward}
-        onOpenExternal={handleOpenExternal}
-        onOpenDevTools={handleOpenDevTools}
-        onPickElement={handleTogglePicker}
-        onReload={handleReload}
-        onToggleResponsiveMode={handleToggleResponsiveMode}
-        onSubmit={handleSubmit}
-        isElementPickerActive={isWebElementPicking}
-        isResponsiveMode={isResponsiveMode}
-      />
-      {isResponsiveMode ? (
+      {chrome !== "none" ? (
+        <BrowserToolbar
+          addressValue={addressValue}
+          browserState={browserState}
+          formatMessage={intl.formatMessage}
+          onAddressChange={setAddressValue}
+          onGoBack={handleGoBack}
+          onGoForward={handleGoForward}
+          onOpenExternal={handleOpenExternal}
+          onOpenDevTools={handleOpenDevTools}
+          onPickElement={handleTogglePicker}
+          onReload={handleReload}
+          onToggleResponsiveMode={handleToggleResponsiveMode}
+          onSubmit={handleSubmit}
+          isElementPickerActive={isWebElementPicking}
+          isResponsiveMode={isResponsiveMode}
+        />
+      ) : null}
+      {chrome !== "none" && isResponsiveMode ? (
         <BrowserViewportToolbar
           isVisible={isVisible}
           onViewportSizeChange={handleResponsiveViewportInput}
@@ -1049,29 +1428,124 @@ export function UnifiedBrowserView({
           zoom={responsiveViewportZoom}
         />
       ) : null}
-      <BrowserViewportSurface
-        browserRegionRef={browserRegionRef}
-        browserState={browserState}
-        desktopZoomFactor={desktopZoomFactor}
-        isResidencyRestore={isResidencyRestore}
-        formatMessage={intl.formatMessage}
-        isEmptyBrowserState={isEmptyBrowserState}
-        isComposed={isVisible || shouldComposeSurface}
-        isResponsiveMode={effectiveIsResponsiveMode}
-        isViewportEmulated={
-          effectiveIsResponsiveMode && screenshotSurfaceRequest?.viewportMode !== "natural"
-        }
-        onRetryGuest={handleRetryGuest}
-        onRetryLoad={handleRetryLoad}
-        onViewportResize={notifyBrowserViewportResize}
-        onViewportSizeChange={handleResponsiveViewportSizeChange}
-        onWebviewRef={handleWebviewRef}
-        shouldMountWebview={shouldMountWebview}
-        showResizeWarning={showResizeWarning}
-        webviewGeneration={webviewGeneration}
-        viewportSize={effectiveViewportSize}
-        viewportZoom={effectiveViewportZoom}
-      />
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1",
+          devtoolsDocked && devtoolsSide === "right" ? "flex-row" : "flex-col",
+        )}
+      >
+        <BrowserViewportSurface
+          browserRegionRef={browserRegionRef}
+          bootstrapSrc={guestBootstrapSrcRef.current}
+          browserState={browserState}
+          desktopZoomFactor={desktopZoomFactor}
+          isResidencyRestore={isResidencyRestore}
+          formatMessage={intl.formatMessage}
+          isEmptyBrowserState={isEmptyBrowserState}
+          isComposed={isVisible || shouldComposeSurface}
+          isResponsiveMode={effectiveIsResponsiveMode}
+          isViewportEmulated={
+            effectiveIsResponsiveMode && screenshotSurfaceRequest?.viewportMode !== "natural"
+          }
+          onRetryGuest={handleRetryGuest}
+          onRetryLoad={handleRetryLoad}
+          onViewportResize={notifyBrowserViewportResize}
+          onViewportSizeChange={handleResponsiveViewportSizeChange}
+          onWebviewRef={handleWebviewRef}
+          shouldMountWebview={shouldMountWebview}
+          showResizeWarning={showResizeWarning}
+          webviewGeneration={webviewGeneration}
+          viewportSize={effectiveViewportSize}
+          viewportZoom={effectiveViewportZoom}
+        />
+        {devtoolsDocked && devtoolsSide === "right" && webview ? (
+          // 停靠式 DevTools 右侧占位（U3-19）：原生 WebContentsView 由 main 精确覆盖 devtools 区
+          // （边界经 IPC 同步）；分隔条必须留在原生视图覆盖范围之外才可拖拽。向左拖 = 增宽。
+          <div className="flex h-full shrink-0 flex-row border-l border-border bg-background [app-region:no-drag]">
+            <div
+              className="w-2 shrink-0 cursor-col-resize transition-colors hover:bg-primary/20"
+              data-testid="browser-devtools-resize-handle"
+              onPointerDown={handleDevtoolsResizeStart}
+              onPointerMove={handleDevtoolsResizeMove}
+              onPointerUp={handleDevtoolsResizeEnd}
+              onPointerCancel={handleDevtoolsResizeEnd}
+            />
+            <div ref={setDevtoolsAreaEl} style={{ width: devtoolsWidth }} />
+          </div>
+        ) : null}
+      </div>
+      {devtoolsDocked && devtoolsSide === "bottom" && webview ? (
+        // 停靠式 DevTools 底部占位：同上，向上拖 = 增高。
+        <div className="flex shrink-0 flex-col border-t border-border bg-background [app-region:no-drag]">
+          <div
+            className="h-2 shrink-0 cursor-row-resize transition-colors hover:bg-primary/20"
+            data-testid="browser-devtools-resize-handle"
+            onPointerDown={handleDevtoolsResizeStart}
+            onPointerMove={handleDevtoolsResizeMove}
+            onPointerUp={handleDevtoolsResizeEnd}
+            onPointerCancel={handleDevtoolsResizeEnd}
+          />
+          <div ref={setDevtoolsAreaEl} style={{ height: devtoolsHeight }} />
+        </div>
+      ) : null}
+      {browserContextMenu && browserContextMenuState ? (
+        // webview 的 context-menu 事件带的是任意坐标，没有可复用的原生触发器：
+        // 0 尺寸 fixed 锚点 + 受控 Radix 菜单是标准接法，onOpenChange(false) 收起。
+        <DropdownMenu
+          open
+          onOpenChange={(open) => {
+            if (!open) setBrowserContextMenuState(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden="true"
+              className="fixed size-0"
+              style={{
+                left: browserContextMenuState.anchorX,
+                top: browserContextMenuState.anchorY,
+              }}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-48">
+            <DropdownMenuItem onSelect={handleContextMenuHardReload}>
+              {intl.formatMessage({ id: "browser.hardReload" })}
+            </DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <span className="min-w-0 truncate">
+                  {intl.formatMessage({ id: "browser.devtoolsMenu" })}
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                <DropdownMenuItem onSelect={() => handleContextMenuDevtoolsToggle("bottom")}>
+                  {devtoolsDocked && devtoolsSide === "bottom"
+                    ? intl.formatMessage({ id: "browser.closeDevTools" })
+                    : intl.formatMessage({ id: "browser.devtoolsBottom" })}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => handleContextMenuDevtoolsToggle("right")}>
+                  {devtoolsDocked && devtoolsSide === "right"
+                    ? intl.formatMessage({ id: "browser.closeDevToolsRight" })
+                    : intl.formatMessage({ id: "browser.devtoolsRight" })}
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            {browserContextMenu.pluginItems && browserContextMenu.pluginItems.length > 0 ? (
+              <>
+                <DropdownMenuSeparator />
+                {browserContextMenu.pluginItems.map((item) => (
+                  <DropdownMenuItem
+                    key={item.id}
+                    onSelect={() => handleContextMenuPluginItem(item.id)}
+                  >
+                    {item.label}
+                  </DropdownMenuItem>
+                ))}
+              </>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
     </div>
   );
 }

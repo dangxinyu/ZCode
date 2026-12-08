@@ -84,6 +84,7 @@ export function WorkspaceHeaderTitleSection({
   localWorkspacePath,
   projectName,
   activeTaskTitle,
+  extensionPageTitle,
   activeTaskChangeSummary: _activeTaskChangeSummary,
   activeTaskId,
   activeTraceId: _activeTraceId,
@@ -406,7 +407,7 @@ export function WorkspaceHeaderTitleSection({
           void handleSubmitRenameTask();
         }}
       />
-      {!isDraftNewTask ? (
+      {!isDraftNewTask && !extensionPageTitle ? (
         <ControlHintTooltip
           open={workspaceContextOpen}
           onOpenChange={setWorkspaceContextOpen}
@@ -476,9 +477,9 @@ export function WorkspaceHeaderTitleSection({
           simplifyForNarrowRemote && "max-md:max-w-[42vw]",
           compact ? "text-[0.92rem]" : "text-ui-base",
         )}
-        title={activeTaskTitle}
+        title={extensionPageTitle ?? activeTaskTitle}
       >
-        <span className="min-w-0 truncate">{activeTaskTitle}</span>
+        <span className="min-w-0 truncate">{extensionPageTitle ?? activeTaskTitle}</span>
         {/* {activeTaskChangeSummary ? (
           <>
             {activeTaskChangeSummary.added > 0 ? (
@@ -495,7 +496,7 @@ export function WorkspaceHeaderTitleSection({
         ) : null} */}
       </h1>
       <div className="flex min-w-0 shrink-0 items-center gap-1">
-        {!isDraftNewTask ? (
+        {!isDraftNewTask && !extensionPageTitle ? (
           <DropdownMenu open={taskMenuOpen} onOpenChange={setTaskMenuOpen}>
             <DropdownMenuTrigger asChild>
               <Button

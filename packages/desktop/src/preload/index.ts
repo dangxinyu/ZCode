@@ -659,6 +659,19 @@ contextBridge.exposeInMainWorld("zcode", {
   /** React 卸载旧 `<webview>` 前同步等待 main 断开 native CDP session。 */
   browserViewDetachGuest: (payload: { key: string; webContentsId: number }): Promise<boolean> =>
     ipcRenderer.invoke(PlatformChannels.BrowserViewDetachGuest, payload),
+  // 停靠式 DevTools（U3-19）：开关 + 边界同步，main 用 setDevToolsWebContents 装进自建 view。
+  browserDevtoolsDock: (payload: {
+    webContentsId: number;
+    docked: boolean;
+    bounds: { x: number; y: number; width: number; height: number } | null;
+  }): Promise<void> => ipcRenderer.invoke(PlatformChannels.BrowserDevtoolsDock, payload),
+  // 用户脚本「从 URL 导入」正文代取（U3-19）：渲染器 fetch 受 CSP/CORS 限制，main 代取。
+  userscriptFetchUrl: (payload: { url: string }): Promise<{
+    ok: boolean;
+    status?: number;
+    text?: string;
+    error?: string;
+  }> => ipcRenderer.invoke(PlatformChannels.UserscriptFetchUrl, payload),
   browserViewCloseTab: (payload: BrowserViewCloseTabRequest): Promise<void> =>
     ipcRenderer.invoke(PlatformChannels.BrowserViewCloseTabFromRenderer, payload),
   browserViewReportResidency: (payload: BrowserViewResidencyReportPayload): Promise<void> =>

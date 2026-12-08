@@ -11,6 +11,7 @@ type ElectronWebviewSimpleEventName =
   | "dom-ready"
   | "did-start-loading"
   | "did-stop-loading";
+
 type ElectronWebviewNavigationEventName =
   | "did-navigate"
   | "did-navigate-in-page"
@@ -60,6 +61,20 @@ declare global {
     };
   }
 
+  /**
+   * Electron 41 的 WebviewTag d.ts 没收录 context-menu（运行时有，见 webview-tag 文档）：
+   * 宿主靠它接管 guest 右键（U3-19 承载区右键菜单）。params 只声明已用到的字段。
+   */
+  interface ElectronWebviewContextMenuParams {
+    x: number;
+    y: number;
+    linkURL?: string;
+    selectionText?: string;
+  }
+  interface ElectronWebviewContextMenuEvent extends Event {
+    params: ElectronWebviewContextMenuParams;
+  }
+
   interface ElectronWebviewTag extends HTMLElement {
     src: string;
     getURL(): string;
@@ -73,11 +88,21 @@ declare global {
     goBack(): void;
     goForward(): void;
     reload(): void;
+    /** 忽略缓存的强制刷新（大刷新）；普通刷新走 reload()。 */
+    reloadIgnoringCache(): void;
+    stop(): void;
     openDevTools(): void;
+    closeDevTools(): void;
+    isDevToolsOpened(): boolean;
     setZoomFactor(factor: number): void;
     addEventListener(
       type: ElectronWebviewSimpleEventName,
       listener: (event: Event) => void,
+      options?: boolean | AddEventListenerOptions,
+    ): void;
+    addEventListener(
+      type: "context-menu",
+      listener: (event: ElectronWebviewContextMenuEvent) => void,
       options?: boolean | AddEventListenerOptions,
     ): void;
     addEventListener(
@@ -113,6 +138,11 @@ declare global {
     removeEventListener(
       type: ElectronWebviewSimpleEventName,
       listener: (event: Event) => void,
+      options?: boolean | EventListenerOptions,
+    ): void;
+    removeEventListener(
+      type: "context-menu",
+      listener: (event: ElectronWebviewContextMenuEvent) => void,
       options?: boolean | EventListenerOptions,
     ): void;
     removeEventListener(

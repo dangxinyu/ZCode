@@ -55,7 +55,7 @@ export function ExtensionPanelPageOverlay({
     }
   }, [active, close, plugins]);
 
-  if (!active || !workspacePath) return null;
+  if (!active || !workspacePath || active.kind === "browser") return null;
   const pluginService: IPluginManagementService =
     targetServiceResolution.services.pluginManagementService;
   return (

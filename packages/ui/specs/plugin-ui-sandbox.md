@@ -204,6 +204,138 @@
 >       - 开关治理：只受全局「界面部件」开关过滤（useExtensionPanels 投影层），不进会话层
 >         Dock（菜单条目轻量、无常驻 iframe，不设会话级开关）。停用 / 卸载插件后条目随
 >         投影立即消失（U3-7 同语义）。
+> - 第 6 版（2026-12-08，实现后同步）：**浏览器面板（`kind: "browser"`，U3-19）落地**。
+>   背景是用户需求「在工具内部打开网页但不想用侧边栏」：面板 iframe CSP `frame-src 'none'`
+>   永远嵌不了外部网页，浏览器类面板必须宿主出承载区、插件出界面（宿主承接 / 插件主导）。
+>   1. 清单 `ui.panels[].kind` 词表 `EXTENSION_PANEL_KINDS = general（缺省）/ browser`；
+>      仅 `sidebar-item` / `header-action` 可声明（全页面板槽位才有承载区），其他槽位即拒载
+>      （`EXTENSION_PANEL_BROWSER_KIND_MOUNT_POINTS`；contracts / adapters / shared 协议投影三侧同步）。
+>   2. UI 权限词表新增 `browser-control`（第 6 项）：授予 `host/browser-navigate {url}`（仅
+>      http/https，宿主 fail-closed）、`host/browser-back / forward / reload / stop` 五个桥方法；
+>      运行时可用性 = 宿主复合浮层真实传入了承载区指令回调（普通 iframe 容器不下发该能力）。
+>   3. 宿主新增事件 `browser-state-changed`：承载区 chrome 状态 `{url, title, isLoading,
+>      canGoBack, canGoForward}` 整帧推送（bridge pushEvent 词表扩一项）；`UnifiedBrowserView`
+>      新增 `chrome: "full" | "none"`（none = 隐藏内置工具栏）、`commandRequest`（按 id 去重的
+>      外部指令）与 `onChromeStateChange` 三个 props。
+>   4. 复合浮层 `ExtensionBrowserPageOverlay`（与普通全页浮层同位置渲染，按 kind 路由互斥）：
+>      chrome 区 = 插件面板 iframe（56px 行，含宿主原生关闭按钮）＋ 承载区 = `HumanBrowserView`。
+>      **keep-alive**：首开后登记常驻面板（`extensionBrowserSurfaceStore`），浮层关闭只 hidden
+>      不卸载——iframe 与 webview 都存活，网页状态保住；切换到别的 browser 面板才销毁旧实例；
+>      插件停用 / 卸载整份清理（U3-7 同语义）。常驻面板的 lastUrl 仅作重挂载恢复。
+>   5. 双端边界：`kind: "browser"` 依赖 Electron webview，Web / 手机端壳不支持——复合浮层
+>      在 `supportsEmbeddedBrowser === false` 时不渲染且自动关闭该页（fail-safe，入口不卡死）。
+>   6. 验证素材：示例插件 `zcode-plugins/web-browser`（地址栏 + 前进/后退/刷新 chrome）。
+>   7. **焦点移交与 ready 补推**（实测返工 2026-12-08）：用户真实点击无法可靠把键盘焦点送进
+>      OOPIF 面板 iframe（CDP Input 管线注入可复现「点击→聚焦→输入」全通，真实点击却失效），
+>      表现为「打开面板打字无反应」。修复 = 容器新增 `autoFocusFrame`：iframe 挂载时宿主
+>      `iframe.focus()` 主动移交 + 面板 ready 后自聚焦地址栏（打开即可输入，无需点击）；
+>      同时 `browser-state-changed` 在面板 ready 时用最新快照补推一次（ready 前的推送会被
+>      桥丢弃，面板 chrome 曾因此一直停在「等待状态」）。承载区不在 side-pane tab 体系里，
+>      UnifiedBrowserView 新增 `reportResidency:false` 跳过 residency 上报（main 按 renderer
+>      scope 找不到该 tab 会报错；attach 上报保留，CDP 面不受影响）。
+> - 第 7 版（2026-12-08，实现后同步）：**承载区右键菜单扩展点（U3-19）**。宿主接管
+>   `UnifiedBrowserView` 的 webview 右键（webview 标签 `context-menu` 事件；Electron 41 的
+>   d.ts 未收录该事件，shim 补声明），菜单 = 宿主内置「调试工具」（`openDevTools` /
+>   `closeDevTools` 开关，随打开态换文案）＋ 插件注册项；不传 `browserContextMenu` prop 的
+>   内置浏览器行为完全不变。
+>   1. 桥新增 `host/browser-menu-register {items}`（需 `browser-control`）：`{id≤64, label≤40}`
+>      ≤6 项，**整体替换式注册**（面板 ready 后注册一次，重载重新走 ready 重注册）；用户点击
+>      已注册项 → 新事件 `browser-menu-action {id}` 回传面板。
+>   2. 链路：面板 → 容器 `onBrowserMenuRegister` → 复合浮层暂存（换面板清空防串台）→
+>      `UnifiedBrowserView browserContextMenu {pluginItems, onPluginMenuItemClick}`；点击反向
+>      经浮层 seq 信号 → 容器 effect 推 `browser-menu-action`。
+>   3. 菜单 UI：0 尺寸 fixed 锚点 + 受控 Radix DropdownMenu（webview 的 context-menu 是任意
+>      坐标，无原生触发器可用）；坐标按 guest 视图 → 元素 rect 折算（responsive 缩放）后钳制。
+>   4. 示例：web-browser 插件注册「在默认浏览器打开」（新增 `open-external` 权限，点击用
+>      当前承载区 URL 调 `host/open-external`）——插件侧零宿主改动即可扩菜单。
+>   5. **内置项「调试工具」= 停靠式 DevTools**（返工 2026-12-08）：webview guest 的
+>      `openDevTools()` 只支持独立窗口（Electron #5094），`devtools://` iframe 又被 Chromium
+>      拒绝加载特权 scheme（实测）。改为 main 进程官方 API `setDevToolsWebContents`：新通道
+>      `zcode:browser-devtools-dock`（platform `browserDevtoolsDock`，preload/globals/渲染桥
+>      四层齐备），main 用自建 `WebContentsView` 承载前端、停靠到发送方窗口；renderer 在
+>      `UnifiedBrowserView` 出占位区 + 顶部 DOM 拖拽分隔条（调高度），占位区
+>      `getBoundingClientRect`（窗口内容区 DIP，与 contentView 同坐标系）随
+>      ResizeObserver/window resize 同步给 main；`docked:false` / 页面隐藏 / 组件卸载 /
+>      guest 销毁均撤视图（容器保留，重开零延迟）。**双向停靠**（2026-12-08 用户反馈）：
+>      右键菜单两项「调试工具（底部）/（右侧）」，同侧再点 = 关闭、异侧 = 保持打开切换方向；
+>      分隔条按方向调（底部调高 / 右侧调宽，8px 命中区）。承载区由换向 flex 容器包裹
+>      （flex-col/flex-row），`BrowserViewportSurface` 原位不动，切向不重挂 webview。
+>      仅插件浏览器表面（`browserContextMenu`
+>      传入方）走停靠式；内置浏览器工具栏的 DevTools 按钮保持独立窗口形态不变。
+>      右键菜单坐标语义勘误：webview `context-menu` 事件 params 是**窗口视口坐标**
+>      （guest 坐标 + 承载区窗口偏移，CDP 合成右键校准），直接用作 fixed 锚点，叠加
+>      getBoundingClientRect 会双倍偏移。菜单收起：guest 内点击不产生宿主 DOM 事件，
+>      Radix outside-click 失效，改 document 级 `focusin` 捕获（焦点落菜单外即收起，
+>      实测 guest 抢焦点时宿主 document 收到 focusin，target=webview 元素）。
+>   6. **Header 标题区跟随插件全页面**（2026-12-08 用户反馈）：扩展全页面（browser /
+>      general kind）激活时，`WorkspaceHeaderTitleSection` 经 `extensionPageTitle` 只显示
+>      面板内容标题——任务上下文按钮（文件夹）与任务菜单（…）隐藏（浏览器页不是任务
+>      上下文）。浏览器页 = 窗口标题语义：优先承载区实时页面标题（browser surface store
+>      `lastTitle`，随 browser-state-changed 同步），未加载出时回退面板名；其他插件全页面
+>      用面板名；插件 chrome 状态条不再重复显示标题（只留能力标记 + 加载/错误）。
+>      页面关闭随 page store 回落任务标题。仅 task variant 生效（draft 态标题区本就不渲染）。
+>   7. **浏览历史**（2026-12-08 用户需求）：宿主持有（`browserNavHistoryStore`，localStorage
+>      持久化、跨重启、封顶 200 条，连续同 URL 合并 / 刷新标题），仅插件浏览器表面入史
+>      （`browserContextMenu` 传入方），内置浏览器 / agent tab 不记。入口 = 右键菜单
+>      「浏览历史」区块：最近 8 条（标题优先、缺省 URL）可点击跳转（`openUrl(url,"request")`）
+>      +「清空浏览历史」；菜单加宽至 w-72。SPA 路由跳转（did-navigate-in-page）同样入史。
+>      **v2 重构（2026-12-08 用户反馈）**：①右键菜单两项调试工具合并为二级菜单（`调试工具 ▸
+>      底部/右侧`，同侧再点关闭）；②浏览历史迁出菜单——chrome 条右端加历史按钮（宿主
+>      HistoryIcon，紧邻关闭按钮），点击从承载区右侧**滑出历史抽屉**（w-80、translate 过渡，
+>      全量历史 + 逐条删除 + 清空都在抽屉里，点条目跳转并收起）；③原生停靠视图让位机制
+>      `devtoolsSuppressed`：抽屉打开时 UnifiedBrowserView 撤下 WebContentsView（原生层盖住
+>      DOM，不撤会挡住抽屉），关闭即回位（容器/前端保留）；④插件 chrome 移除 `cap✓` 能力
+>      标记（用户无感知需求），状态条只剩加载/错误。
+>   8. **首航 bootstrap src 直载**（2026-12-08 用户报告「后退不加载、前进正常」）：webview
+>      元素挂载 src 原为 `DEFAULT_BROWSER_URL`（about:blank），guest 会话历史第 0 条被空白页
+>      占据——首次真实导航后按后退必落空白页。修复：`BrowserViewportSurface` 新增
+>      `bootstrapSrc` 覆盖，`UnifiedBrowserView` 在挂载帧把 `pendingUrlRef` 的排队首航 URL
+>      （仅 http/https，非 restore 路径）直载为 src；dom-ready 检测 committed === pending 时
+>      跳过重复 loadURL（避免双份条目），重定向回退命令式加载。restore / 空白 tab 路径不变。
+>      **⚠ 二次返工（同日实测）**：bootstrapSrc 最初在渲染期从 pendingUrlRef 现算——pending
+>      在 dom-ready 即清空，任何后续重渲染都会让 React 改写 src 属性，而 **Electron webview
+>      对 src 属性变更会重新导航**，加载完成的页面被自动送回 about:blank（用户实测：历史
+>      条目加载完成后自跳空白页）。终版 = `guestBootstrapSrcRef`（挂载期冻结）：仅在排队
+>      首航 / guest 重建时更新，渲染期只读；元素生命周期内 src 属性恒定。
+>      历史点击跳转异常经日志定性为 HMR 更新撕毁常驻 webview（guest-destroyed → rebind）的
+>      dev 残骸，重启即清；打包产物无 HMR 不受影响。
+>   9. **内置用户脚本引擎（一期，全宿主）**（2026-12-08 用户需求「油猴能力」）：油猴扩展在
+>      Electron 扩展兼容路线中属最难档（MV3 依赖 chrome.userScripts / SW，均未完整支持），
+>      故不装扩展、自建引擎——`browserUserscriptStore`（localStorage 持久化、≤50 条）：
+>      `==UserScript==` 头解析（@name/@match）、Chrome match pattern → RegExp 匹配、
+>      GM 简版 shim（`GM_getValue/setValue/deleteValue/listValues/addStyle/log` + unsafeWindow；
+>      值宿主持有，注入时整包带入，GM_setValue 写页面内 `__zcGmQueue`，宿主 4s 轮询
+>      executeJavaScript 回收持久化）。注入点 = UnifiedBrowserView dom-ready（每次新文档一次，
+>      SPA 路由跳转不重跑）；经 `injectUserscriptsRef`（ref 最新值模式）供事件 effect 调用。
+>      仅插件浏览器表面启用（`browserContextMenu` 门控）。管理 = chrome 条「用户脚本」按钮 +
+>      右侧滑出抽屉（与历史抽屉互斥 `browserDrawer` 联合状态）：列表/启用开关/编辑（简版
+>      textarea）/删除/新建（骨架模板）。GM_xmlhttpRequest、@require 外部依赖为二期；
+>      管理面板插件化（user-scripts 插件 + 脚本 CRUD 桥方法）为二期。
+>      **编辑器安全化（2026-12-08 用户反馈）**：①新建/导入改**草稿模式**——编辑器只持有
+>      草稿（`editingScript {id|null, code}`），保存才落库，取消即丢弃（修复「取消仍保存」）；
+>      ②删除与覆盖保存均走 `useConfirmDialog`（destructive 变体，描述含脚本名）二次确认；
+>      ③新增条目默认 `enabled: false`，列表手动开启后才参与注入。
+>  10. **多标签**（2026-12-08 用户需求「浏览器不可能只开一个页面」）：宿主持有标签体系——
+>      store `tabs/activeTabId`（上限 10，独立 guest = 独立进程），**标签条在最上（对齐真实
+>      浏览器：页签 → 地址栏 → 内容）**，宿主渲染标签条
+>      （标题/激活高亮/悬停关闭 ×/末尾 + 新建；最后一个标签关闭 = 整页关闭）。每标签一个
+>      独立 `HumanBrowserView`/`<webview>` guest（`browserKey` 含 tabId——main attach 按 key
+>      绑定，多标签互异），隐藏不卸载（UnifiedBrowserView isVisible 保活语义），恢复 =
+>      per-tab lastUrl 冻结进 initialUrl。**插件 chrome / Header 标题只跟随激活标签**：
+>      chrome 状态按 tabId 记账（tabStateCache），切换标签时从缓存回填 surfaceState（隐藏
+>      标签不主动推送）；命令（navigate/back/…）与右键菜单/抽屉/调试工具均作用于激活标签。
+>      浏览历史/用户脚本对所有标签生效（历史跨标签记录、脚本每标签注入）。CDP 实测双标签
+>      独立存活 + 标题互不串台。
+>  11. **抽屉外点击自动收起**（2026-12-08 用户反馈）：历史 / 脚本抽屉在 guest 网页、插件
+>      地址栏、页签条等抽屉外任意位置点击即收起（Esc 同步）。机制 = 双监听：宿主 DOM 内
+>      点击走 pointerdown 捕获；guest / 插件 iframe 的点击不产生宿主 DOM 事件但会抢焦点，
+>      走 focusin 捕获（实测落在 webview / iframe 元素）。放行抽屉内部与两个开关按钮
+>      （开关按钮自管开合切换，避免「关了又被 click 重开」）。**focusin 有盲区**：webview
+>      已持有焦点时再点 guest 不产生焦点变化——打开抽屉时先把焦点交给抽屉容器
+>      （tabIndex={-1} + focus），之后任何外部点击都是「焦点被抢走」，监听必触发。
+>      **⚠ 盲区补完（同日实测）**：webview 获焦只派发**不冒泡的 `focus`**（无 focusin；
+>      普通 div 两者都发）——监听必须 `focus` + `focusin` 双挂（capture 均可收到），
+>      右键菜单收起同款修复。焦点事件派发是跨进程异步的，收起有一帧延迟属正常。
 
 ## 背景与问题
 
@@ -434,6 +566,13 @@ U3-17. **国际化**：容器 chrome 文案走宿主 i18n（新增键）；面�
 （宿主经握手推送 locale）。
 U3-18. **双端**：桌面与手机 Web 均为验收端（U3-8 每槽位的移动形态）；触控目标、滚动、
 安全区遵守 DESIGN.md 响应式规则；E2E 覆盖两端。
+U3-19. **浏览器面板（kind:"browser"）**：宿主承接、插件主导——插件面板 iframe 只出
+chrome（地址栏 / 按钮，56px 行），网页像素由宿主网页承载区（`HumanBrowserView`
+`chrome:"none"`）渲染；桥新增 `host/browser-*` 五方法（需新权限词 `browser-control`，
+仅 http/https）与 `browser-state-changed` 事件；承载区右键菜单为插件扩展点（宿主内置
+「调试工具」，插件经 `host/browser-menu-register` 整体替换式注入 ≤6 项，点击经
+`browser-menu-action` 回传）。仅全页面板槽位可声明 kind（其余拒载）；
+keep-alive 语义与双端 fail-safe 见第 6 版变更记录。
 
 ## 状态所有者
 

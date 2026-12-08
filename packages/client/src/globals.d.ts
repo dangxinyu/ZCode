@@ -238,6 +238,19 @@ declare global {
       }): Promise<void>;
       /** 重建 `<webview>` 前让 main 精确断开旧 guest 的 CDP。 */
       browserViewDetachGuest?(payload: { key: string; webContentsId: number }): Promise<boolean>;
+      /** 停靠式 DevTools（U3-19）：开关 + 边界同步（窗口内容区 DIP）。 */
+      browserDevtoolsDock?(payload: {
+        webContentsId: number;
+        docked: boolean;
+        bounds: { x: number; y: number; width: number; height: number } | null;
+      }): Promise<void>;
+      /** 用户脚本「从 URL 导入」正文代取（U3-19）：main 代取，仅 http/https、8MB 上限。 */
+      userscriptFetchUrl?(payload: { url: string }): Promise<{
+        ok: boolean;
+        status?: number;
+        text?: string;
+        error?: string;
+      }>;
       browserViewCloseTab?(payload: BrowserViewCloseTabRequest): Promise<void>;
       browserViewReportResidency?(payload: BrowserViewResidencyReportPayload): Promise<void>;
       browserViewSuspendReady?(payload: { tabId: string; generation: number }): Promise<void>;

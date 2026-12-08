@@ -4,6 +4,9 @@ import type { IPluginManagementService } from "@zcode/services";
 import {
   type ExtensionUiPermission,
   type IPlatformService,
+  type PluginPanelBrowserCommand,
+  type PluginPanelBrowserMenuItem,
+  type PluginPanelBrowserState,
   type PluginPanelThemeSnapshot,
 } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
@@ -71,6 +74,26 @@ interface ExtensionPanelContainerProps {
    * （source / taskId / taskTitle），面板据此定位自己被哪个会话唤起。
    */
   invocationContext?: Record<string, string>;
+  /**
+   * 浏览器面板（kind:"browser"，U3-19）：传入即启用 browser-control 能力面，
+   * 面板的 host/browser-* 指令经此回调转交网页承载区（宿主复合浮层持有 webview）。
+   * 缺省 = 普通 iframe 自足面板，browser-control 不在 capabilities 下发。
+   */
+  onBrowserCommand?: (command: PluginPanelBrowserCommand) => void;
+  /** 网页承载区的 chrome 状态（宿主复合浮层持有）：变化时整帧推送 browser-state-changed。 */
+  browserSurfaceState?: PluginPanelBrowserState | null;
+  /**
+   * 浏览器面板（U3-19）：插件经 host/browser-menu-register 注入承载区右键菜单项时
+   * 经此回调上交宿主复合浮层。未传入时该方法按 not available 拒绝。
+   */
+  onBrowserMenuRegister?: (items: PluginPanelBrowserMenuItem[]) => void;
+  /** 宿主复合浮层回传的插件菜单项点击（seq 变化保证重复点击同一项也会触发推送）。 */
+  browserMenuAction?: { id: string; seq: number } | null;
+  /**
+   * iframe 挂载即把键盘焦点移交面板文档（U3-19 浏览器面板用）：OOPIF 里用户首次点击
+   * 不一定能把焦点送进 guest 文档，宿主主动移交 + 面板自聚焦兜底，打开即可直接输入。
+   */
+  autoFocusFrame?: boolean;
   className?: string;
 }
 
@@ -106,6 +129,11 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     onResize,
     instanceId,
     floatingSessionId,
+    onBrowserCommand,
+    browserSurfaceState,
+    onBrowserMenuRegister,
+    browserMenuAction,
+    autoFocusFrame,
   } = props;
 
   // 内容源解析：桌面走授权协议；无该能力的端（Web）走 panelAsset RPC + Blob。
@@ -170,13 +198,24 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     ]);
     // 无边框悬浮实例的三个方法始终在运行时可用（裁决在实例仓库：只能作用于本插件已挂载的 bare 部件）。
     runtimeAvailable.add("panel-control");
+    // 浏览器面板：复合浮层传入了网页承载区指令回调，browser-control 才运行时可用（U3-19）。
+    if (onBrowserCommand) {
+      runtimeAvailable.add("browser-control");
+    }
     return permissions.filter((permission) => runtimeAvailable.has(permission));
-  }, [onClose, onResize, permissions]);
+  }, [onBrowserCommand, onClose, onResize, permissions]);
 
   const destroyBridge = useCallback(() => {
     bridgeRef.current?.close();
     bridgeRef.current = null;
   }, []);
+
+  // 状态推送走 ref：handleIframeLoad 只在建桥时消费一次 onReady 时的最新快照，
+  // 不因后续推送变化重建回调。
+  const browserSurfaceStateRef = useRef<PluginPanelBrowserState | null | undefined>(
+    browserSurfaceState,
+  );
+  browserSurfaceStateRef.current = browserSurfaceState;
 
   const handleIframeLoad = useCallback(() => {
     const frame = frameRef.current;
@@ -191,6 +230,10 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     frame.contentWindow.postMessage({ source: "zcode-host", kind: "panel-port" }, "*", [
       channel.port1,
     ]);
+    // autoFocusFrame（U3-19）：宿主把键盘焦点移交给面板文档；面板 ready 后再自聚焦具体输入件。
+    if (autoFocusFrame) {
+      frame.focus();
+    }
     bridgeRef.current = new ExtensionPanelBridge(channel.port2, {
       pluginId,
       panelId,
@@ -279,14 +322,29 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
             deltaX,
             deltaY,
           ),
+        browserNavigate: (url) => onBrowserCommand?.({ kind: "navigate", url }),
+        browserBack: () => onBrowserCommand?.({ kind: "back" }),
+        browserForward: () => onBrowserCommand?.({ kind: "forward" }),
+        browserReload: () => onBrowserCommand?.({ kind: "reload" }),
+        browserStop: () => onBrowserCommand?.({ kind: "stop" }),
+        browserMenuRegister: (items) => onBrowserMenuRegister?.(items),
       },
-      onReady: () => setStatus("ready"),
+      onReady: () => {
+        setStatus("ready");
+        // 浏览器面板：面板 ready 前发生的状态推送会被桥丢弃（pushEvent 检查 ready），
+        // ready 时用最新快照补推一次，保证面板 chrome 不停在「等待状态」。
+        const snapshot = browserSurfaceStateRef.current;
+        if (snapshot) {
+          bridgeRef.current?.pushEvent("browser-state-changed", snapshot);
+        }
+      },
       onLoadTimeout: () => {
         setFailure("timeout");
         setStatus("failed");
       },
     });
   }, [
+    autoFocusFrame,
     capabilities,
     destroyBridge,
     entry,
@@ -295,6 +353,8 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
     invocationContext,
     locale,
     onClose,
+    onBrowserCommand,
+    onBrowserMenuRegister,
     onResize,
     panelId,
     pluginId,
@@ -319,6 +379,16 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
   useEffect(() => {
     bridgeRef.current?.pushEvent("locale-changed", { locale });
   }, [locale]);
+  // 浏览器面板：网页承载区 chrome 状态整帧推送（宿主复合浮层持有承载区，U3-19）。
+  useEffect(() => {
+    if (!browserSurfaceState) return;
+    bridgeRef.current?.pushEvent("browser-state-changed", browserSurfaceState);
+  }, [browserSurfaceState]);
+  // 浏览器面板：插件注册的右键菜单项被点击，回传 item id（seq 变化保证重复点击也推送）。
+  useEffect(() => {
+    if (!browserMenuAction) return;
+    bridgeRef.current?.pushEvent("browser-menu-action", { id: browserMenuAction.id });
+  }, [browserMenuAction]);
 
   const handleRetry = useCallback(() => {
     setReloadNonce((nonce) => nonce + 1);
@@ -337,8 +407,10 @@ export function ExtensionPanelContainer(props: ExtensionPanelContainerProps) {
           title={title}
           // U3-1：不给 allow-same-origin / allow-top-navigation / allow-popups——
           // 面板是 opaque origin，读不到宿主 DOM / 存储；外链必须走 open-external 能力。
+          // [app-region:no-drag]：iframe 悬在任何拖拽条（如 Header）上方时，主框架拖拽区
+          // 会「透过」OOPIF 吞掉面板的点击/悬停（U3-19 实测），显式声明裁掉。
           sandbox="allow-scripts allow-forms"
-          className="min-h-0 w-full flex-1 border-0 bg-transparent"
+          className="min-h-0 w-full flex-1 border-0 bg-transparent [app-region:no-drag]"
           onLoad={handleIframeLoad}
         />
       ) : null}

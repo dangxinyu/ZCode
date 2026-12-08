@@ -31,6 +31,7 @@ export function WorkspaceHeader({
   localWorkspacePath,
   projectName,
   activeTaskTitle,
+  extensionPageTitle,
   activeTaskChangeSummary,
   activeTaskId,
   user,
@@ -73,6 +74,8 @@ export function WorkspaceHeader({
   localWorkspacePath?: string;
   projectName: string;
   activeTaskTitle: string;
+  /** 扩展插件全页面激活时的面板标题：传入即替换标题区（只显示面板名，U3-19）。 */
+  extensionPageTitle?: string | null;
   activeTaskChangeSummary?: ZCodeTaskChangeSummary | null;
   activeTaskId: string | null;
   user?: UserInfo | null;
@@ -165,6 +168,7 @@ export function WorkspaceHeader({
             localWorkspacePath={localWorkspacePath}
             projectName={projectName}
             activeTaskTitle={activeTaskTitle}
+            extensionPageTitle={extensionPageTitle}
             activeTaskChangeSummary={activeTaskChangeSummary}
             activeTaskId={activeTaskId}
             activeTraceId={activeTraceId}

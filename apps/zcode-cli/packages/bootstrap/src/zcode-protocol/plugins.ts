@@ -128,6 +128,7 @@ function toPluginInfo(plugin: PluginMetadata, configResult?: ConfigResult): ZCod
               ...(panel.scope !== undefined ? { scope: panel.scope } : {}),
               ...(panel.layout !== undefined ? { layout: panel.layout } : {}),
               ...(panel.appearance !== undefined ? { appearance: panel.appearance } : {}),
+              ...(panel.kind !== undefined ? { kind: panel.kind } : {}),
               ...(panel.titleI18n ? { titleI18n: panel.titleI18n } : {}),
               ...(panel.permissions ? { permissions: [...panel.permissions] } : {}),
             })),

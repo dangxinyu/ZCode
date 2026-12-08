@@ -2,10 +2,12 @@ import { useMemo } from "react";
 import {
   EXTENSION_UI_PERMISSIONS,
   EXTENSION_PANEL_APPEARANCES,
+  EXTENSION_PANEL_KINDS,
   EXTENSION_PANEL_LAYOUTS,
   EXTENSION_PANEL_SCOPES,
   isExtensionPanelMountPointId,
   type ExtensionPanelAppearance,
+  type ExtensionPanelKind,
   type ExtensionPanelLayout,
   type ExtensionPanelMountPointId,
   type ExtensionPanelScope,
@@ -45,6 +47,8 @@ export interface ExtensionPanelProjection {
   logo?: string;
   /** 悬浮窗外观（缺省 window）：window 带宿主外壳 / bare 无边框多实例。 */
   appearance: ExtensionPanelAppearance;
+  /** 面板类型（缺省 general）：browser 由复合浮层承接（宿主网页承载区 + 插件 chrome）。 */
+  kind: ExtensionPanelKind;
   /** 会话右键菜单槽位的兜底条目文案（菜单文档缺失 / 为空时渲染）；缺席用宿主 i18n。 */
   menuEmptyLabel?: string;
   menuEmptyLabelI18n?: Record<string, string>;
@@ -99,6 +103,10 @@ export function useExtensionPanels(
             (EXTENSION_PANEL_APPEARANCES as readonly string[]).includes(panel.appearance)
               ? panel.appearance
               : "window",
+          kind:
+            panel.kind && (EXTENSION_PANEL_KINDS as readonly string[]).includes(panel.kind)
+              ? panel.kind
+              : "general",
           ...(panel.icon !== undefined ? { icon: panel.icon } : {}),
           ...(plugin.ui.logo ? { logo: plugin.ui.logo } : {}),
           ...(panel.menuEmptyLabel !== undefined ? { menuEmptyLabel: panel.menuEmptyLabel } : {}),

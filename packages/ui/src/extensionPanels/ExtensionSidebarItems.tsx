@@ -188,6 +188,7 @@ export function ExtensionSidebarItems({
                   permissions: item.permissions as readonly ExtensionUiPermission[],
                   rootPath: item.rootPath,
                   icon: item.icon,
+                  kind: item.kind,
                 });
               }}
               data-icon="inline-start"

@@ -30,6 +30,13 @@
 >   fail-closed 门控），校验落 `plugins/manifest-extensions.ts` 的 `parsePanelDeclaration`，
 >   诊断码沿用 `plugin_ui_panel_declaration_invalid`。`plugins/list` 投影
 >   （`zcodePluginUiPanelSchema`，strict）同步透传两字段。
+> - 第 8 版（2026-12-08，实现后同步）：面板条目新增 **`kind`**（面板类型词表
+>   `EXTENSION_PANEL_KINDS = general（缺省）/ browser`）：`browser` = 浏览器面板——插件面板
+>   只出 chrome，网页像素由宿主网页承载区渲染（宿主承接 / 插件主导，槽位契约见区块 3 UI
+>   spec 第 6 版 / U3-19）。仅 `sidebar-item` / `header-action` 可声明，其他槽位声明即拒载
+>   该条目（fail-closed 同 layout / appearance / menuEmptyLabel），校验落
+>   `parsePanelDeclaration`，诊断码沿用 `plugin_ui_panel_declaration_invalid`；
+>   `zcodePluginUiPanelSchema` 同步透传 `kind`；配套 UI 权限词表第 6 项 `browser-control`。
 
 ## 背景与问题
 
@@ -248,6 +255,7 @@ export interface PluginUiPanelDeclaration {
   titleI18n?: Record<string, string>;
   entry: string;             // 插件根内相对路径，区块 3 约定为 HTML 文档
   location: "side-pane" | "settings-section"; // 区块 3 可扩
+  kind?: "general" | "browser"; // 词表 EXTENSION_PANEL_KINDS；browser 仅 sidebar-item / header-action 可声明（第 8 版）
   permissions?: string[];    // 词表由区块 3 的 spec 定义
 }
 

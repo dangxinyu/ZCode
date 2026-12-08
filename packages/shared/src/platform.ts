@@ -846,6 +846,29 @@ export interface IPlatformService {
   /** 重建 `<webview>` 前让 main 精确断开旧 guest 的 CDP；false 时不得销毁旧节点。 */
   browserViewDetachGuest?(payload: { key: string; webContentsId: number }): Promise<boolean>;
 
+  /**
+   * 浏览器承载区停靠式 DevTools（U3-19）：webview guest 的 DevTools 仅支持独立窗口
+   * （Electron #5094），main 经 setDevToolsWebContents 把前端装进自建 WebContentsView
+   * 停靠到发送方窗口。docked=false 撤下视图（容器与前端保留，重开零延迟）；
+   * bounds 为发送方窗口内容区 DIP（renderer getBoundingClientRect 同坐标系）。
+   */
+  browserDevtoolsDock?(payload: {
+    webContentsId: number;
+    docked: boolean;
+    bounds: { x: number; y: number; width: number; height: number } | null;
+  }): Promise<void>;
+
+  /**
+   * 用户脚本「从 URL 导入」正文代取（U3-19）：渲染器 fetch 受 CSP/CORS 限制，
+   * 由 main 代取（仅 http/https，8MB 上限，30s 超时）。非 2xx 回 ok:false + status。
+   */
+  userscriptFetchUrl?(payload: { url: string }): Promise<{
+    ok: boolean;
+    status?: number;
+    text?: string;
+    error?: string;
+  }>;
+
   /** 用户显式关闭 Browser tab；与 budget suspend 使用不同 IPC authority。 */
   browserViewCloseTab?(payload: BrowserViewCloseTabRequest): Promise<void>;
 

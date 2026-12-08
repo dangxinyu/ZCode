@@ -49,6 +49,9 @@ import { FeatureDocAnalysisDialog } from "@/feature-knowledge/FeatureDocAnalysis
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
 import { WorkspaceHeader } from "@/WorkspaceHeader.js";
 import { ExtensionPanelPageOverlay } from "@/extensionPanels/ExtensionPanelPageOverlay.js";
+import { useExtensionPanelPageStore } from "@/extensionPanels/extensionPanelPageStore.js";
+import { useExtensionBrowserSurfaceStore } from "@/extensionPanels/extensionBrowserSurfaceStore.js";
+import { ExtensionBrowserPageOverlay } from "@/extensionPanels/ExtensionBrowserPageOverlay.js";
 import { ExtensionPanelDialogLayer } from "@/extensionPanels/ExtensionPanelDialogLayer.js";
 import { ExtensionSessionRail } from "@/extensionPanels/ExtensionSessionRails.js";
 import { WorkspaceSidebar, type SidebarFileTreeOpenRequest } from "@/WorkspaceSidebar.js";
@@ -362,6 +365,15 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
     null,
   );
   const [isSidebarFileTreeOpen, setIsSidebarFileTreeOpen] = useState(false);
+  // 扩展插件全页面激活时 Header 标题区跟随页面内容（U3-19）：浏览器页 = 窗口标题语义，
+  // 优先实时页面标题（未加载出时回退面板名）；其他插件全页面用面板名。页面关闭回落任务标题。
+  const extensionPage = useExtensionPanelPageStore((state) => state.active);
+  const browserSurfaceTitle = useExtensionBrowserSurfaceStore((state) => state.lastTitle);
+  const extensionPageTitle = extensionPage
+    ? extensionPage.kind === "browser"
+      ? browserSurfaceTitle || extensionPage.title
+      : extensionPage.title
+    : null;
   const workspaceKey = workspaceIdentity?.trim() || workspaceAbsPath;
   const screenshotSurfaceRequest = useBrowserScreenshotSurfaceRequest(sidePaneState?.tabs ?? []);
   const screenshotSurfaceTab = screenshotSurfaceRequest
@@ -1738,6 +1750,7 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                           localWorkspacePath={workspaceLocalPathForRemoteMcpSync}
                           projectName={projectName}
                           activeTaskTitle={activeTaskTitle}
+                          extensionPageTitle={extensionPageTitle}
                           activeTaskChangeSummary={activeTaskChangeSummary}
                           activeTaskId={activeTaskId}
                           user={user}
@@ -1783,7 +1796,11 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                         sessionId={activeTaskId}
                       />
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                        <div className="min-h-0 flex-1 overflow-hidden">
+                        {/* relative：承载浏览器面板层（U3-19）。它必须渲染在 Header 下方而非盖住
+                            Header——Header 的 [app-region:drag] 条会从 OOPIF iframe 上方「透」上来，
+                            把插件 chrome 的点击/悬停整片吞掉（实测 2026-12-08），知识库主区页从未
+                            出现此问题，因其几何就在 Header 下方。 */}
+                        <div className="relative min-h-0 flex-1 overflow-hidden">
                           {isKnowledgeTabActive ? (
                             // 知识库在主区开页（用户指定 2026-11-25）：侧栏任务列表保留、不被覆盖，
                             // 不再走整窗 overlay（旧实现连侧栏一起盖住）。
@@ -1927,6 +1944,14 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                               </ScopedErrorBoundary>
                             </main>
                           )}
+                          {/* U3-19：浏览器面板层——几何与知识库主区页一致（Header 下方），
+                              keep-alive 语义不变：首开后常驻，非激活 hidden 不卸载。 */}
+                          <ExtensionBrowserPageOverlay
+                            workspacePath={workspaceAbsPath}
+                            workspaceIdentity={workspaceIdentity}
+                            remoteSessionId={workspaceRemoteSessionId}
+                            browserSurfaceSupported={supportsEmbeddedBrowser === true}
+                          />
                         </div>
                       </div>
                       <ExtensionSessionRail

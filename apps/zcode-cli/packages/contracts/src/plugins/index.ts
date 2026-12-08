@@ -6,6 +6,7 @@ import type { ExecutionContext, TraceContext } from "../tracing/tracer.js";
 // 区块 3：挂载点 id 真源在 shared（UI 只能依赖 shared；contracts → shared 为既有依赖方向）。
 import type {
   ExtensionPanelAppearance,
+  ExtensionPanelKind,
   ExtensionPanelLayout,
   ExtensionPanelMountPointId,
   ExtensionPanelScope,
@@ -220,6 +221,12 @@ export interface PluginUiPanelDeclaration {
    * EXTENSION_PANEL_ICONS）；只校验格式，词表外 id 由 UI 投影回退，不拒载面板。
    */
   icon?: string;
+  /**
+   * 面板类型（词表 EXTENSION_PANEL_KINDS）：general（缺省，普通沙箱面板）/ browser
+   * （浏览器面板：插件面板只出 chrome，网页像素由宿主网页承载区渲染，需声明
+   * browser-control 权限）。仅 sidebar-item / header-action 可声明，其他槽位即拒载。
+   */
+  kind?: ExtensionPanelKind;
   /**
    * 会话右键菜单槽位（session-context-menu）的兜底条目文案：菜单文档缺失 / 为空时
    * 子菜单里仍渲染这一条（点击打开本面板）。仅该槽位可声明，其他槽位声明即拒载。
