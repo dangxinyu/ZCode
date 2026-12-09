@@ -374,6 +374,28 @@
 >      开页签后随即发 navigate 命令，dom-ready 后命令 loadURL 强纠偏（同 URL 时 openUrl
 >      按 lastRequestedUrlRef 去重不重复导航）。CDP 实测：Bing 结果点击 → 新页签稳定落
 >      wx.qq.com，10s 后无回跳。
+>  15. **书签默认支持**（2026-12-09 用户「收藏书签也要默认支持」）。宿主侧 zustand
+>      `browserBookmarkStore`（`zcode.browser-bookmarks.v1`，localStorage 持久化，URL 唯一
+>      身份：重复收藏只刷新标题，上限 200，仅收 http/https），空表起步零配置。入口三处：
+>      chrome 行星标 toggle（已收藏实心金色；点星标**不弹抽屉**——用户拍板，反馈靠星标
+>      实心）、书签抽屉按钮（右侧滑出，同历史抽屉：列表/跳转/删除，Esc 与外点收起），
+>      承载区右键「收藏此页」（`onBookmarkCurrentPage` prop，仅 http/https 页面出现）。
+>      CDP 实测：星标 toggle 双向（persisted 1↔0、fill currentColor↔none、全程抽屉不弹）、
+>      抽屉手动开合、条目点击 navigate 后抽屉关闭。
+>  16. **书签栏 v2（Chrome 语义）**（2026-12-09 用户：chrome 行下加书签条 + 文件夹归类 +
+>      导入）。store 升级树模型（`zcode.browser-bookmarks.v2`，url 叶子 + folder 子树，
+>      v1 扁平一次性迁移）：星标落根层、Chrome 同步（`zcode:plugin-browser-chrome-bookmarks`
+>      只读 `discoverChromeProfile` 定位的 Profile Bookmarks JSON，书签栏平铺并入 + 其他/
+>      同步书签落「其他书签」文件夹）、Netscape HTML 导入（整树落文件名同名文件夹）。
+>      chrome 行 BookmarkIcon 按钮改为书签栏显隐开关（`zcode.browser-bookmarks-bar.v1`
+>      记忆，默认显示）；书签抽屉移除。书签栏条 h-8：不滚动——量宽把放不下的条目收进
+>      末尾「⋯」下拉（ResizeObserver + 条目 offsetWidth 记账，overflowStart 一次测量
+>      稳定不震荡）；HTML5 dnd 拖拽（同级 before/after 插入线、文件夹中部 into 追加、
+>      跨层 before/after 静默忽略防环）；favicon 三级回退（节点 iconUrl——收藏瞬间取
+>      `onPageMetadataChange` 上报的页面 favicon → Google s2 按域名 → 字母色块）。
+>      CDP 实测：favicon img 加载、14 条数据 ⋯ 折叠出现且不再滚动、折叠菜单含溢出条目、
+>      拖拽排序 [甲乙丙]→[丙甲乙]、拖「乙站」入「测试夹」folder children 追加、文件夹
+>      下拉含子项 + 重命名/删除。
 
 ## 背景与问题
 

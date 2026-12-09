@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  BookmarkIcon,
   DownloadIcon,
   FileCodeIcon,
+  FolderIcon,
   HistoryIcon,
+  MoreHorizontalIcon,
   PenLineIcon,
   PlusIcon,
+  StarIcon,
   TrashIcon,
   XIcon,
 } from "lucide-react";
@@ -16,6 +20,36 @@ import {
 } from "@zcode/shared";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
+import { Input } from "@/components/ui/input.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu.js";
+import { parseNetscapeBookmarksHtml } from "@/browser-use/browserBookmarkImport.js";
+import {
+  useBrowserBookmarkStore,
+  type BrowserBookmarkNode,
+} from "@/browser-use/browserBookmarkStore.js";
 import { HumanBrowserView } from "@/browser-use/HumanBrowserView.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
@@ -44,6 +78,9 @@ import {
 import { Switch } from "@/components/ui/switch.js";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
 
+/** 书签栏溢出折叠：末尾「⋯」按钮占位宽度（量宽时预留）。 */
+const BOOKMARK_OVERFLOW_BTN_RESERVE = 30;
+
 /** 新建脚本的骨架：@name + @match 头，编辑器里继续补。 */
 const USERSCRIPT_TEMPLATE = `// ==UserScript==
 // @name 新脚本
@@ -60,6 +97,93 @@ function formatHistoryTime(ts: number): string {
   return date.toDateString() === now.toDateString()
     ? hhmm
     : `${date.getMonth() + 1}/${date.getDate()} ${hhmm}`;
+}
+
+/** 书签文件夹子层（Chrome 语义）：url → 跳转项，folder → 嵌套子菜单；递归渲染任意深度。 */
+function BookmarkFolderChildren({
+  nodes,
+  onNavigate,
+}: {
+  nodes: BrowserBookmarkNode[];
+  onNavigate: (url: string) => void;
+}) {
+  return (
+    <>
+      {nodes.map((child) =>
+        child.kind === "url" ? (
+          <DropdownMenuItem key={child.id} onSelect={() => onNavigate(child.url ?? "")}>
+            <BookmarkFavicon node={child} />
+            <span className="min-w-0 max-w-64 truncate">{child.title || child.url}</span>
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuSub key={child.id}>
+            <DropdownMenuSubTrigger>
+              <BookmarkFavicon node={child} />
+              <span className="min-w-0 max-w-56 truncate">{child.title || "文件夹"}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <BookmarkFolderChildren nodes={child.children ?? []} onNavigate={onNavigate} />
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ),
+      )}
+    </>
+  );
+}
+
+const FAVICON_FALLBACK_COLORS = [
+  "#4f6ef7",
+  "#16a34a",
+  "#d97706",
+  "#dc2626",
+  "#7c3aed",
+  "#0891b2",
+  "#db2777",
+  "#65a30d",
+];
+
+function bookmarkFaviconDomain(node: BrowserBookmarkNode): string | null {
+  if (node.kind !== "url" || !node.url) return null;
+  try {
+    return new URL(node.url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/** 书签 logo：iconUrl（收藏时页面 favicon）优先 → Google favicon 服务（按域名）→ 字母色块。 */
+function BookmarkFavicon({ node }: { node: BrowserBookmarkNode }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [node.iconUrl, node.url]);
+  if (node.kind === "folder") {
+    return <FolderIcon className="size-3.5 shrink-0 text-foreground-subtle" aria-hidden="true" />;
+  }
+  const domain = bookmarkFaviconDomain(node);
+  const src =
+    node.iconUrl ?? (domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=32` : null);
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        className="size-3.5 shrink-0 rounded-[3px] object-contain"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  const label = (node.title || node.url || "?").trim().charAt(0).toUpperCase() || "?";
+  const hash = [...(domain ?? node.url ?? "")].reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  return (
+    <span
+      className="flex size-3.5 shrink-0 items-center justify-center rounded-[3px] text-[9px] font-semibold leading-none text-white"
+      style={{ backgroundColor: FAVICON_FALLBACK_COLORS[hash % FAVICON_FALLBACK_COLORS.length] }}
+    >
+      {label}
+    </span>
+  );
 }
 
 // 区块 3 · U3-19：浏览器面板（kind:"browser"）复合浮层宿主。
@@ -98,8 +222,10 @@ function BrowserSurfaceViewport({
   remoteSessionId,
   commandRequest,
   onChromeStateChange,
+  onPageMetadataChange,
   browserContextMenu,
   onRequestNewTab,
+  onBookmarkCurrentPage,
   devtoolsSuppressed,
 }: {
   panelKey: string;
@@ -119,6 +245,10 @@ function BrowserSurfaceViewport({
   } | null;
   /** 右键「在新页签打开链接」：上浮到浮层（新开浏览器页签并导航）。 */
   onRequestNewTab?: (url: string) => void;
+  /** 右键「收藏此页」：上浮到浮层（书签记账 + 抽屉反馈）。 */
+  onBookmarkCurrentPage?: () => void;
+  /** 页面 title/favicon 上报（书签栏 logo 取 favicon）。 */
+  onPageMetadataChange?: (metadata: { title?: string; faviconUrl?: string | null }) => void;
   /** 历史抽屉等宿主浮层打开时置 true：原生停靠 DevTools 视图临时让位（原生层盖住 DOM）。 */
   devtoolsSuppressed: boolean;
 }) {
@@ -141,8 +271,10 @@ function BrowserSurfaceViewport({
       chrome="none"
       commandRequest={commandRequest}
       onChromeStateChange={onChromeStateChange}
+      onPageMetadataChange={(metadata) => onPageMetadataChange?.(metadata)}
       browserContextMenu={browserContextMenu}
       onRequestNewTab={onRequestNewTab}
+      onBookmarkCurrentPage={onBookmarkCurrentPage}
       devtoolsSuppressed={devtoolsSuppressed}
     />
   );
@@ -223,6 +355,19 @@ export function ExtensionBrowserPageOverlay({
     },
     [],
   );
+  // 页面 favicon（书签栏 logo）：guest page-favicon-updated 经 UnifiedBrowserView
+  // metadata 回调上报，按标签记账；收藏瞬间取激活标签的 favicon 落进书签节点。
+  const tabFaviconRef = useRef<Map<string, string | null>>(new Map());
+  const [activeTabFavicon, setActiveTabFavicon] = useState<string | null>(null);
+  const handlePageMetadataChange = useCallback(
+    (tabId: string, metadata: { title?: string; faviconUrl?: string | null }) => {
+      tabFaviconRef.current.set(tabId, metadata.faviconUrl ?? null);
+      if (activeTabIdRef.current === tabId) {
+        setActiveTabFavicon(metadata.faviconUrl ?? null);
+      }
+    },
+    [],
+  );
 
   // 承载区右键菜单扩展点（U3-19）：面板注册项暂存在浮层，点击经 seq 信号回传面板。
   const [pluginMenuItems, setPluginMenuItems] = useState<PluginPanelBrowserMenuItem[]>([]);
@@ -270,6 +415,7 @@ export function ExtensionBrowserPageOverlay({
         target.closest('[data-testid="extension-browser-history-drawer"]') !== null ||
         target.closest('[data-testid="extension-browser-scripts-drawer"]') !== null ||
         target.closest('[data-testid="extension-browser-history-toggle"]') !== null ||
+        target.closest('[data-testid="extension-browser-bookmark-add"]') !== null ||
         target.closest('[data-testid="extension-browser-userscripts-toggle"]') !== null
       );
     };
@@ -297,6 +443,39 @@ export function ExtensionBrowserPageOverlay({
   const navHistoryEntries = useBrowserNavHistoryStore((state) => state.entries);
   const removeNavHistoryEntry = useBrowserNavHistoryStore((state) => state.removeEntry);
   const clearNavHistory = useBrowserNavHistoryStore((state) => state.clear);
+  // 书签（U3-19 默认支持，Chrome 语义）：星标 = 收藏当前页到根层（按 URL 去重）；
+  // 书签栏条 = 根层平铺（url + 文件夹）；数据树模型经 localStorage 持久化。
+  const bookmarkNodes = useBrowserBookmarkStore((state) => state.nodes);
+  const bookmarkBarVisible = useBrowserBookmarkStore((state) => state.barVisible);
+  const addBookmarkUrl = useBrowserBookmarkStore((state) => state.addUrl);
+  const addBookmarkFolder = useBrowserBookmarkStore((state) => state.addFolder);
+  const importBookmarkTree = useBrowserBookmarkStore((state) => state.importTree);
+  const removeBookmarkNode = useBrowserBookmarkStore((state) => state.removeNode);
+  const moveBookmarkNode = useBrowserBookmarkStore((state) => state.moveNode);
+  const renameBookmarkNode = useBrowserBookmarkStore((state) => state.renameNode);
+  const toggleBookmarkBarVisible = useBrowserBookmarkStore((state) => state.toggleBarVisible);
+  const surfaceUrl = surfaceState.url ?? "";
+  const currentBookmark = useMemo(
+    () => bookmarkNodes.find((node) => node.kind === "url" && node.url === surfaceUrl),
+    [bookmarkNodes, surfaceUrl],
+  );
+  const isCurrentPageBookmarked = Boolean(currentBookmark);
+  const handleBookmarkToggle = useCallback(() => {
+    if (!surfaceUrl) return;
+    // toggle：已收藏 → 移除；未收藏 → 记账（icon 取激活标签页面 favicon）。点星标不弹窗。
+    if (currentBookmark) {
+      removeBookmarkNode(currentBookmark.id);
+      return;
+    }
+    addBookmarkUrl(surfaceUrl, surfaceState.title ?? "", activeTabFavicon);
+  }, [
+    activeTabFavicon,
+    addBookmarkUrl,
+    currentBookmark,
+    removeBookmarkNode,
+    surfaceState.title,
+    surfaceUrl,
+  ]);
   const userscriptEntries = useBrowserUserscriptStore((state) => state.entries);
   const addUserscript = useBrowserUserscriptStore((state) => state.add);
   const updateUserscript = useBrowserUserscriptStore((state) => state.update);
@@ -311,6 +490,228 @@ export function ExtensionBrowserPageOverlay({
   // 从 URL 导入（U3-19）：渲染器 fetch 受 CSP/CORS 限制，正文经 main 代取（userscriptFetchUrl）。
   const platform = usePlatform();
   const requestConfirmation = useConfirmDialog();
+  // ── 书签栏（U3-19 Chrome 语义）：左端入口菜单 + 根层平铺；文件夹下拉、条目右键、导入。
+  const [bookmarkFolderDialog, setBookmarkFolderDialog] = useState<{
+    mode: "new-folder" | "rename";
+    nodeId?: string;
+    value: string;
+  } | null>(null);
+  const [bookmarkImporting, setBookmarkImporting] = useState(false);
+  const bookmarkFileInputRef = useRef<HTMLInputElement>(null);
+  const navigateBookmark = useCallback(
+    (url: string) => {
+      if (!url) return;
+      handleBrowserCommand({ kind: "navigate", url });
+    },
+    [handleBrowserCommand],
+  );
+  const handleRemoveBookmarkFolder = useCallback(
+    async (node: BrowserBookmarkNode) => {
+      const confirmed = await requestConfirmation({
+        title: intl.formatMessage({ id: "browser.bookmarkFolderDeleteTitle" }),
+        description: intl.formatMessage(
+          { id: "browser.bookmarkFolderDeleteDescription" },
+          { name: node.title },
+        ),
+        confirmLabel: intl.formatMessage({ id: "browser.bookmarksDelete" }),
+        confirmVariant: "destructive",
+      });
+      if (!confirmed) return;
+      removeBookmarkNode(node.id);
+    },
+    [intl, removeBookmarkNode, requestConfirmation],
+  );
+  // 同步本机 Chrome 收藏：main 读 Chrome 自己的 Bookmarks JSON（书签栏平铺并入，
+  // 其他书签 + 同步书签落「其他书签」文件夹），只读不碰凭据。
+  const handleImportChromeBookmarks = useCallback(async () => {
+    if (bookmarkImporting) return;
+    setBookmarkImporting(true);
+    try {
+      const result = await platform.getPluginBrowserChromeBookmarks?.();
+      if (!result?.ok || !result.bar) {
+        await requestConfirmation({
+          title: intl.formatMessage({ id: "browser.bookmarkSyncFailedTitle" }),
+          description: intl.formatMessage({
+            id:
+              result?.error === "chrome_profile_not_found"
+                ? "browser.bookmarkSyncNoChrome"
+                : "browser.bookmarkSyncUnreadable",
+          }),
+          confirmLabel: intl.formatMessage({ id: "browser.bookmarkSyncConfirm" }),
+        });
+        return;
+      }
+      const otherCount = result.other?.length ?? 0;
+      const imported: BrowserBookmarkNode[] = [
+        ...result.bar,
+        ...(otherCount > 0
+          ? [
+              {
+                id: `chrome-other-${Date.now()}`,
+                kind: "folder" as const,
+                title: intl.formatMessage({ id: "browser.bookmarkOtherFolder" }),
+                ts: Date.now(),
+                children: result.other ?? [],
+              },
+            ]
+          : []),
+      ];
+      const count = importBookmarkTree(imported);
+      if (count === 0) {
+        await requestConfirmation({
+          title: intl.formatMessage({ id: "browser.bookmarkSyncEmptyTitle" }),
+          description: intl.formatMessage({ id: "browser.bookmarkSyncNoChrome" }),
+          confirmLabel: intl.formatMessage({ id: "browser.bookmarkSyncConfirm" }),
+        });
+      }
+    } finally {
+      setBookmarkImporting(false);
+    }
+  }, [importBookmarkTree, intl, bookmarkImporting, platform, requestConfirmation]);
+  // Netscape 书签文件导入（Chrome「导出书签」等）：整棵树落同名文件夹。
+  const handleBookmarkFilePicked = useCallback(
+    async (event: React.ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      try {
+        const html = await file.text();
+        const tree = parseNetscapeBookmarksHtml(html);
+        if (tree.length === 0) {
+          await requestConfirmation({
+            title: intl.formatMessage({ id: "browser.bookmarkImportEmptyTitle" }),
+            description: intl.formatMessage({ id: "browser.bookmarkImportUnrecognized" }),
+            confirmLabel: intl.formatMessage({ id: "browser.bookmarkSyncConfirm" }),
+          });
+          return;
+        }
+        importBookmarkTree([
+          {
+            id: `import-${Date.now()}`,
+            kind: "folder",
+            title: file.name.replace(/\.html?$/i, "") || "导入的书签",
+            ts: Date.now(),
+            children: tree,
+          },
+        ]);
+      } catch {
+        await requestConfirmation({
+          title: intl.formatMessage({ id: "browser.bookmarkImportEmptyTitle" }),
+          description: intl.formatMessage({ id: "browser.bookmarkImportUnrecognized" }),
+          confirmLabel: intl.formatMessage({ id: "browser.bookmarkSyncConfirm" }),
+        });
+      }
+    },
+    [importBookmarkTree, intl, requestConfirmation],
+  );
+  const handleBookmarkFolderDialogSubmit = useCallback(() => {
+    if (!bookmarkFolderDialog) return;
+    if (bookmarkFolderDialog.mode === "new-folder") {
+      addBookmarkFolder(bookmarkFolderDialog.value);
+    } else if (bookmarkFolderDialog.nodeId) {
+      renameBookmarkNode(bookmarkFolderDialog.nodeId, bookmarkFolderDialog.value);
+    }
+    setBookmarkFolderDialog(null);
+  }, [addBookmarkFolder, bookmarkFolderDialog, renameBookmarkNode]);
+  // 拖拽排序（Chrome 语义）：dragId 存 ref（dataTransfer 在 dragover 不可读）；hint 双份
+  // （ref 供 drop 读最新值、state 驱动插入指示线），dragend/drop 双清。跨层 before/after
+  // 一期不支持——store 侧同层判定会静默忽略。
+  const dragBookmarkIdRef = useRef<string | null>(null);
+  const dragHintRef = useRef<{ id: string; position: "before" | "after" | "into" } | null>(null);
+  const [dragHint, setDragHint] = useState<{ id: string; position: "before" | "after" | "into" } | null>(
+    null,
+  );
+  const clearBookmarkDrag = useCallback(() => {
+    dragBookmarkIdRef.current = null;
+    dragHintRef.current = null;
+    setDragHint(null);
+  }, []);
+  const handleBookmarkDragOver = useCallback(
+    (event: React.DragEvent<HTMLElement>, node: BrowserBookmarkNode) => {
+      const dragId = dragBookmarkIdRef.current;
+      if (!dragId || dragId === node.id) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      const rect = event.currentTarget.getBoundingClientRect();
+      const ratio = (event.clientX - rect.left) / Math.max(rect.width, 1);
+      const position: "before" | "after" | "into" = node.kind === "folder"
+        ? ratio < 0.35
+          ? "before"
+          : ratio > 0.65
+            ? "after"
+            : "into"
+        : ratio < 0.5
+          ? "before"
+          : "after";
+      const hint = { id: node.id, position };
+      dragHintRef.current = hint;
+      setDragHint((current) =>
+        current?.id === hint.id && current.position === hint.position ? current : hint,
+      );
+    },
+    [],
+  );
+  const handleBookmarkDrop = useCallback(
+    (node: BrowserBookmarkNode) => {
+      const dragId = dragBookmarkIdRef.current;
+      const hint = dragHintRef.current;
+      clearBookmarkDrag();
+      if (!dragId || !hint || hint.id !== node.id || dragId === node.id) return;
+      moveBookmarkNode(dragId, node.id, hint.position);
+    },
+    [clearBookmarkDrag, moveBookmarkNode],
+  );
+  // 溢出折叠「⋯」（Chrome 同款）：不滚动。两阶段测量防死锁——旧方案折叠到 0 条后
+  // DOM 无条目可量、ref map 全 undefined、测量早退，overflowStart 永久卡 0（实测
+  // Resize 重测也救不回来）。现在：measuring 帧渲染全部条目直接量 DOM offsetWidth，
+  // 量完才裁剪渲染；任何时刻测量都基于真实 DOM，无状态闭环。
+  const bookmarkBarRef = useRef<HTMLDivElement | null>(null);
+  const [bookmarkOverflow, setBookmarkOverflow] = useState<{
+    start: number;
+    measuring: boolean;
+  }>({ start: 0, measuring: true });
+  useLayoutEffect(() => {
+    // measuring=true：本帧渲染了全部条目（容器 overflow-hidden 不露馅），同步量宽。
+    if (!bookmarkOverflow.measuring) return;
+    const container = bookmarkBarRef.current;
+    if (!container) return;
+    const available = container.clientWidth - BOOKMARK_OVERFLOW_BTN_RESERVE;
+    const items = Array.from(container.querySelectorAll<HTMLElement>("[data-bookmark-item]"));
+    let start = bookmarkNodes.length;
+    if (available > 0 && items.length === bookmarkNodes.length) {
+      let acc = 0;
+      for (const item of items) {
+        acc += item.offsetWidth;
+        if (acc > available) {
+          start = items.indexOf(item);
+          break;
+        }
+      }
+    } else if (available <= 0) {
+      start = 0;
+    }
+    setBookmarkOverflow({ start, measuring: false });
+  }, [bookmarkOverflow.measuring, bookmarkNodes]);
+  useEffect(() => {
+    if (!bookmarkBarVisible) return;
+    const container = bookmarkBarRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    // 容器宽变化（窗口 / 侧栏拖拽）→ 回到 measuring 帧重测。observer 必须跟随书签栏
+    // 显隐重建：bar 不渲染期间挂载会拿不到节点，重建 DOM 后旧 observe 也指向已拆除
+    // 的节点（实测窗口缩小后折叠不再更新）；window resize 作 Electron 拖拽的兜底。
+    const requestRemeasure = () => {
+      setBookmarkOverflow((current) =>
+        current.measuring ? current : { start: current.start, measuring: true },
+      );
+    };
+    const observer = new ResizeObserver(requestRemeasure);
+    observer.observe(container);
+    window.addEventListener("resize", requestRemeasure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", requestRemeasure);
+    };
+  }, [bookmarkBarVisible]);
   const [userscriptImportRowOpen, setUserscriptImportRowOpen] = useState(false);
   const [userscriptImportUrl, setUserscriptImportUrl] = useState("");
   const [userscriptImportLoading, setUserscriptImportLoading] = useState(false);
@@ -381,6 +782,7 @@ export function ExtensionBrowserPageOverlay({
   useEffect(() => {
     if (!activeTabId) return;
     setSurfaceState(tabStateCacheRef.current.get(activeTabId) ?? EMPTY_BROWSER_SURFACE_STATE);
+    setActiveTabFavicon(tabFaviconRef.current.get(activeTabId) ?? null);
   }, [activeTabId]);
   // 最后一个标签关闭 = 关闭整个浏览器页（与真实浏览器一致）。
   useEffect(() => {
@@ -534,6 +936,39 @@ export function ExtensionBrowserPageOverlay({
             onClose={close}
           />
         </div>
+        {/* 收藏当前页（U3-19 默认支持）：星标 toggle；收藏后顺手打开书签抽屉确认结果。 */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={intl.formatMessage({
+            id: isCurrentPageBookmarked ? "browser.bookmarkRemove" : "browser.bookmarkAdd",
+          })}
+          data-testid="extension-browser-bookmark-add"
+          className={cn(
+            "m-auto mr-1 shrink-0 hover:bg-surface-hover [app-region:no-drag]",
+            !surfaceUrl && "hidden",
+            isCurrentPageBookmarked && "text-amber-400",
+          )}
+          disabled={!surfaceUrl}
+          onClick={handleBookmarkToggle}
+        >
+          <StarIcon className="size-4" fill={isCurrentPageBookmarked ? "currentColor" : "none"} aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={intl.formatMessage({ id: "browser.bookmarks" })}
+          data-testid="extension-browser-bookmarks-toggle"
+          className={cn(
+            "m-auto mr-1 shrink-0 hover:bg-surface-hover [app-region:no-drag]",
+            bookmarkBarVisible && "bg-surface-hover",
+          )}
+          onClick={toggleBookmarkBarVisible}
+        >
+          <BookmarkIcon className="size-4" aria-hidden="true" />
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -579,6 +1014,184 @@ export function ExtensionBrowserPageOverlay({
           <XIcon className="size-4" aria-hidden="true" />
         </Button>
       </div>
+      {/* 书签栏（U3-19 Chrome 语义）：可显隐（chrome 行开关记忆）；不滚动——放不下的条目
+          收进末尾「⋯」下拉。左端固定入口菜单（新建文件夹 / 同步 Chrome / 导入文件），
+          右侧平铺根层：favicon + 标题，HTML5 dnd 拖拽排序（条目间插入线 / 拖入文件夹），
+          url 右键管理，文件夹点击下拉（递归子菜单，尾含重命名/删除）。 */}
+      {bookmarkBarVisible ? (
+        <div
+          ref={bookmarkBarRef}
+          className="flex h-8 shrink-0 items-stretch overflow-hidden border-b border-border bg-background [app-region:no-drag]"
+          data-testid="extension-browser-bookmark-bar"
+        >
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={intl.formatMessage({ id: "browser.bookmarks" })}
+                data-testid="extension-browser-bookmark-bar-menu"
+                className="flex w-8 shrink-0 items-center justify-center border-r border-border/60 text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
+              >
+                <BookmarkIcon className="size-3.5" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-52">
+              <DropdownMenuItem
+                onSelect={() => setBookmarkFolderDialog({ mode: "new-folder", value: "" })}
+              >
+                {intl.formatMessage({ id: "browser.bookmarkNewFolder" })}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => void handleImportChromeBookmarks()}
+                disabled={bookmarkImporting}
+                data-testid="extension-browser-bookmark-sync-chrome"
+              >
+                {intl.formatMessage({ id: "browser.bookmarkSyncChrome" })}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => bookmarkFileInputRef.current?.click()}
+              >
+                {intl.formatMessage({ id: "browser.bookmarkImportFile" })}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {(bookmarkOverflow.measuring ? bookmarkNodes : bookmarkNodes.slice(0, bookmarkOverflow.start)).map((node) =>
+                node.kind === "url" ? (
+                  <ContextMenu key={node.id}>
+                    <ContextMenuTrigger asChild>
+                      <button
+                        type="button"
+                        title={node.url ?? ""}
+                        draggable
+                        onDragStart={(event) => {
+                          dragBookmarkIdRef.current = node.id;
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", node.url ?? "");
+                        }}
+                        onDragEnd={clearBookmarkDrag}
+                        onDragOver={(event) => handleBookmarkDragOver(event, node)}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          handleBookmarkDrop(node);
+                        }}
+                        data-bookmark-item=""
+                        className={cn(
+                          "flex h-full max-w-44 shrink-0 items-center gap-1.5 px-2.5 text-ui-caption hover:bg-surface-hover",
+                          dragHint?.id === node.id && dragHint.position === "before" &&
+                            "[box-shadow:inset_2px_0_0_0_#3b82f6]",
+                          dragHint?.id === node.id && dragHint.position === "after" &&
+                            "[box-shadow:inset_-2px_0_0_0_#3b82f6]",
+                        )}
+                        onClick={() => navigateBookmark(node.url ?? "")}
+                      >
+                        <BookmarkFavicon node={node} />
+                        <span className="truncate">{node.title || node.url}</span>
+                      </button>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent>
+                      <ContextMenuItem onSelect={() => navigateBookmark(node.url ?? "")}>
+                        {intl.formatMessage({ id: "browser.bookmarkOpen" })}
+                      </ContextMenuItem>
+                      <ContextMenuItem onSelect={() => handleBrowserOpenInNewTab(node.url ?? "")}>
+                        {intl.formatMessage({ id: "browser.bookmarkOpenInNewTab" })}
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        onSelect={() => removeBookmarkNode(node.id)}
+                        className="text-destructive data-[highlighted]:text-destructive"
+                      >
+                        {intl.formatMessage({ id: "browser.bookmarksDelete" })}
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
+                ) : (
+                  <DropdownMenu key={node.id}>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        draggable
+                        onDragStart={(event) => {
+                          dragBookmarkIdRef.current = node.id;
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", node.title);
+                        }}
+                        onDragEnd={clearBookmarkDrag}
+                        onDragOver={(event) => handleBookmarkDragOver(event, node)}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          handleBookmarkDrop(node);
+                        }}
+                        data-bookmark-item=""
+                        className={cn(
+                          "flex h-full max-w-44 shrink-0 items-center gap-1.5 px-2.5 text-ui-caption hover:bg-surface-hover",
+                          dragHint?.id === node.id && dragHint.position === "before" &&
+                            "[box-shadow:inset_2px_0_0_0_#3b82f6]",
+                          dragHint?.id === node.id && dragHint.position === "after" &&
+                            "[box-shadow:inset_-2px_0_0_0_#3b82f6]",
+                          dragHint?.id === node.id && dragHint.position === "into" &&
+                            "bg-surface-hover [box-shadow:inset_0_0_0_1px_#3b82f6]",
+                        )}
+                      >
+                        <BookmarkFavicon node={node} />
+                        <span className="truncate">{node.title}</span>
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="min-w-44 max-w-72">
+                      {(node.children ?? []).length > 0 ? (
+                        <BookmarkFolderChildren
+                          nodes={node.children ?? []}
+                          onNavigate={navigateBookmark}
+                        />
+                      ) : (
+                        <div className="px-2 py-1.5 text-ui-caption text-foreground-subtle">
+                          {intl.formatMessage({ id: "browser.bookmarkFolderEmpty" })}
+                        </div>
+                      )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          setBookmarkFolderDialog({ mode: "rename", nodeId: node.id, value: node.title })
+                        }
+                      >
+                        {intl.formatMessage({ id: "browser.bookmarkRenameFolder" })}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => void handleRemoveBookmarkFolder(node)}
+                        className="text-destructive data-[highlighted]:text-destructive"
+                      >
+                        {intl.formatMessage({ id: "browser.bookmarksDelete" })}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ),
+              )}
+          {!bookmarkOverflow.measuring && bookmarkOverflow.start < bookmarkNodes.length ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={intl.formatMessage({ id: "browser.bookmarkOverflow" })}
+                  data-testid="extension-browser-bookmark-overflow"
+                  className="flex w-7 shrink-0 items-center justify-center text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
+                >
+                  <MoreHorizontalIcon className="size-4" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-72 w-56 overflow-y-auto">
+                <BookmarkFolderChildren
+                  nodes={bookmarkNodes.slice(bookmarkOverflow.start)}
+                  onNavigate={navigateBookmark}
+                />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          {!bookmarkOverflow.measuring && bookmarkNodes.length === 0 ? (
+            <span className="flex items-center px-2.5 text-ui-caption text-foreground-subtle">
+              {intl.formatMessage({ id: "browser.bookmarksBarEmpty" })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {tabs.map((tab) => (
           <BrowserSurfaceViewport
@@ -592,8 +1205,10 @@ export function ExtensionBrowserPageOverlay({
             remoteSessionId={remoteSessionId}
             commandRequest={tab.id === activeTabId ? commandRequest : null}
             onChromeStateChange={(state) => handleChromeStateChange(tab.id, state)}
+            onPageMetadataChange={(metadata) => handlePageMetadataChange(tab.id, metadata)}
             browserContextMenu={browserContextMenu}
             onRequestNewTab={handleBrowserOpenInNewTab}
+            onBookmarkCurrentPage={handleBookmarkToggle}
             devtoolsSuppressed={browserDrawer !== null}
           />
         ))}
@@ -849,6 +1464,58 @@ export function ExtensionBrowserPageOverlay({
           )}
         </div>
       </div>
+      {/* 书签文件夹命名（新建 / 重命名共用一个轻量对话框）；hidden file input 承载导入。 */}
+      <Dialog
+        open={bookmarkFolderDialog !== null}
+        onOpenChange={(open) => {
+          if (!open) setBookmarkFolderDialog(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-80">
+          <DialogHeader>
+            <DialogTitle>
+              {intl.formatMessage({
+                id:
+                  bookmarkFolderDialog?.mode === "rename"
+                    ? "browser.bookmarkRenameFolder"
+                    : "browser.bookmarkNewFolder",
+              })}
+            </DialogTitle>
+          </DialogHeader>
+          <Input
+            value={bookmarkFolderDialog?.value ?? ""}
+            placeholder={intl.formatMessage({ id: "browser.bookmarkFolderPlaceholder" })}
+            autoFocus
+            onChange={(event) =>
+              setBookmarkFolderDialog((current) =>
+                current ? { ...current, value: event.target.value } : current,
+              )
+            }
+            onKeyDown={(event) => {
+              if (event.key === "Enter") handleBookmarkFolderDialogSubmit();
+            }}
+          />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setBookmarkFolderDialog(null)}
+            >
+              {intl.formatMessage({ id: "common.cancel" })}
+            </Button>
+            <Button type="button" onClick={handleBookmarkFolderDialogSubmit}>
+              {intl.formatMessage({ id: "common.confirm" })}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <input
+        ref={bookmarkFileInputRef}
+        type="file"
+        accept=".html,.htm"
+        className="hidden"
+        onChange={(event) => void handleBookmarkFilePicked(event)}
+      />
     </div>
   );
 }

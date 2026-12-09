@@ -367,6 +367,11 @@ export const PlatformChannels = {
    * 不可见，表现为「点击没反应」且 guest 在后台堆积（tab-limit 反复关旧页）。
    */
   PluginBrowserOpenUrl: "zcode:plugin-browser-open-url",
+  /**
+   * Renderer → Main：读本机默认 Chrome Profile 的收藏（U3-19 书签栏同步导入）。
+   * 只读 Chrome 自己的 Bookmarks JSON（书签栏 + 其他书签），不碰 Cookie/凭据。
+   */
+  PluginBrowserChromeBookmarks: "zcode:plugin-browser-chrome-bookmarks",
   /** Renderer → Main：用户显式关闭 Browser tab。 */
   BrowserViewCloseTabFromRenderer: "zcode:browser-view-close-tab-from-renderer",
   /** Renderer → Main：上报 Browser tab residency/display facts。 */
@@ -1021,6 +1026,10 @@ export interface PlatformChannelMap {
   [PlatformChannels.PluginBrowserOpenUrl]: {
     request: { url: string };
     response: void;
+  };
+  [PlatformChannels.PluginBrowserChromeBookmarks]: {
+    request: Record<string, never>;
+    response: import("./platform.js").PluginBrowserChromeBookmarksResult;
   };
   [PlatformChannels.BrowserViewCloseTabFromRenderer]: {
     request: BrowserViewCloseTabRequest;

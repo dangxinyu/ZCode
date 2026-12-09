@@ -102,6 +102,7 @@ export function UnifiedBrowserView({
   onChromeStateChange,
   browserContextMenu,
   onRequestNewTab,
+  onBookmarkCurrentPage,
   devtoolsSuppressed = false,
 }: {
   /** 受控视图 key（= tab.id / sessionId，agent 定位该 tab 用）。 */
@@ -183,6 +184,8 @@ export function UnifiedBrowserView({
   } | null;
   /** 右键「在新页签打开链接」（U3-19）：由浏览器浮层承接（新开页签并直接导航）。 */
   onRequestNewTab?: (url: string) => void;
+  /** 右键「收藏此页」（U3-19 书签）：传入即出现菜单项（仅 http/https 页面），由浮层记账。 */
+  onBookmarkCurrentPage?: () => void;
   /**
    * 原生停靠视图临时让位（U3-19）：历史抽屉等宿主 DOM 浮层打开时置 true——WebContentsView
    * 是原生层、盖住一切 DOM，必须先撤下（容器与 DevTools 前端保留，关闭浮层即回位）。
@@ -1601,6 +1604,11 @@ export function UnifiedBrowserView({
                 </>
               );
             })()}
+            {onBookmarkCurrentPage && /^https?:/i.test(browserState.currentUrl) ? (
+              <DropdownMenuItem onSelect={onBookmarkCurrentPage}>
+                {intl.formatMessage({ id: "browser.menuBookmarkPage" })}
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem onSelect={handleContextMenuHardReload}>
               {intl.formatMessage({ id: "browser.hardReload" })}
             </DropdownMenuItem>

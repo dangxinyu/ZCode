@@ -14,6 +14,7 @@ import {
 import { registerBrowserDataIpcHandlers } from "./desktopBrowserDataIpc.js";
 import { registerBrowserDevtoolsDockIpc } from "./desktopBrowserDevtoolsIpc.js";
 import { registerUserscriptFetchUrlIpc } from "./desktopUserscriptIpc.js";
+import { registerPluginBrowserBookmarksIpcHandlers } from "./pluginBrowserBookmarksIpc.js";
 
 export type AttachBrowserGuest = (
   key: string,
@@ -269,6 +270,7 @@ export function registerDesktopBrowserIpcHandlers(
     residencyHandlers,
   );
   registerBrowserDataIpcHandlers(logger);
+  registerPluginBrowserBookmarksIpcHandlers(logger);
   registerBrowserDevtoolsDockIpc();
   registerUserscriptFetchUrlIpc();
 }

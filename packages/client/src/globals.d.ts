@@ -118,6 +118,10 @@ declare global {
       onOpenBrowserUrl?(handler: (request: EmbeddedBrowserOpenUrlRequest) => void): () => void;
       /** 注册插件浏览器 guest 的 popup 请求（U3-19：浮层开新页签），返回 disposer */
       onPluginBrowserOpenUrl?(handler: (request: { url: string }) => void): () => void;
+      /** 读取本机默认 Chrome Profile 的收藏（U3-19 书签栏同步导入）。 */
+      getPluginBrowserChromeBookmarks?(): Promise<
+        import("@zcode/shared").PluginBrowserChromeBookmarksResult
+      >;
       onBrowserViewReady?(
         handler: (payload: {
           workspaceKey: string;

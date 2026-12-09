@@ -341,6 +341,10 @@ contextBridge.exposeInMainWorld("zcode", {
     ipcRenderer.on(PlatformChannels.PluginBrowserOpenUrl, handler);
     return () => ipcRenderer.removeListener(PlatformChannels.PluginBrowserOpenUrl, handler);
   },
+  /** 读取本机默认 Chrome Profile 的收藏（U3-19 书签栏同步导入；只读 Bookmarks JSON）。 */
+  getPluginBrowserChromeBookmarks: (): Promise<
+    import("@zcode/shared").PluginBrowserChromeBookmarksResult
+  > => ipcRenderer.invoke(PlatformChannels.PluginBrowserChromeBookmarks),
   /** 注册 agent 首次 browser 命令建好受控 view 的回调（自动开 browser-use tab），返回 disposer */
   onBrowserViewReady: (
     callback: (payload: {
