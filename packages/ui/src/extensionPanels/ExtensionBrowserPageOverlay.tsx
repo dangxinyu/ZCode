@@ -5,6 +5,7 @@ import {
   FileCodeIcon,
   FolderIcon,
   HistoryIcon,
+  Link2Icon,
   MoreHorizontalIcon,
   PenLineIcon,
   PlusIcon,
@@ -77,9 +78,25 @@ import {
 } from "@/browser-use/browserUserscriptStore.js";
 import { Switch } from "@/components/ui/switch.js";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog.js";
+import { useWorkspaceShellZCodeState } from "@/app-shell/useWorkspaceShellZCodeState.js";
+import { useWorkspaceSessionsIndexItems } from "@/v4/useWorkspaceSessionsIndexItems.js";
+import { useGlobalTaskList } from "@/hooks/useGlobalTaskList.js";
+import { useTabStore } from "@/store/TabStoreProvider.js";
+import { isWorkspaceTab, type WorkspaceTabState } from "@/store/tabStore.js";
+import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
+import { useWorkbenchGroupStore } from "@/v4/workbenchGroupStore.js";
+import { usePaneLayoutStore } from "@/v4/paneLayoutStore.js";
+import { useBrowserTabBindingStore } from "@/browser-use/browserTabBindingStore.js";
 
 /** 书签栏溢出折叠：末尾「⋯」按钮占位宽度（量宽时预留）。 */
 const BOOKMARK_OVERFLOW_BTN_RESERVE = 30;
+
+/** 承载区 browserKey：gen>0 时追加 #b{gen} 后缀——换绑必须换 key 重挂 guest（session-mismatch）。 */
+function browserSurfaceKey(panelKey: string, tabId: string, gen: number): string {
+  return gen > 0
+    ? `browser-plugin:${panelKey}::${tabId}#b${gen}`
+    : `browser-plugin:${panelKey}::${tabId}`;
+}
 
 /** 新建脚本的骨架：@name + @match 头，编辑器里继续补。 */
 const USERSCRIPT_TEMPLATE = `// ==UserScript==
@@ -220,6 +237,8 @@ function BrowserSurfaceViewport({
   workspacePath,
   workspaceIdentity,
   remoteSessionId,
+  boundSessionId,
+  bindGen,
   commandRequest,
   onChromeStateChange,
   onPageMetadataChange,
@@ -249,14 +268,19 @@ function BrowserSurfaceViewport({
   onBookmarkCurrentPage?: () => void;
   /** 页面 title/favicon 上报（书签栏 logo 取 favicon）。 */
   onPageMetadataChange?: (metadata: { title?: string; faviconUrl?: string | null }) => void;
+  /** 页签绑定的会话 id；null = 未绑定（attach 沿用 "unscoped" 哨兵）。 */
+  boundSessionId: string | null;
+  /** 绑定代数：每次 bind/unbind 递增，browserKey 后缀换 key 重挂 guest。 */
+  bindGen: number;
   /** 历史抽屉等宿主浮层打开时置 true：原生停靠 DevTools 视图临时让位（原生层盖住 DOM）。 */
   devtoolsSuppressed: boolean;
 }) {
   const [initialUrl] = useState(() => lastUrl ?? undefined);
+  const browserKey = browserSurfaceKey(panelKey, tabId, bindGen);
   return (
     <HumanBrowserView
-      key={tabId}
-      browserKey={`browser-plugin:${panelKey}::${tabId}`}
+      key={browserKey}
+      browserKey={browserKey}
       deferEmptyGuest
       isVisible={isVisible}
       isSelected={isVisible}
@@ -264,8 +288,9 @@ function BrowserSurfaceViewport({
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
       remoteSessionId={remoteSessionId}
-      // 不绑定对话：浏览器面板的承载区与具体会话无关（同侧栏 human tab 缺省语义）。
-      sessionId="unscoped"
+      // 会话归属：绑定页签 attach 冻结 owner.sessionId——绑定会话可经 browser.user.openTabs()
+      // 发现并 claimTab 接管此页签（用户显式授权）；未绑定沿用 "unscoped" 哨兵（任何会话不可见）。
+      sessionId={boundSessionId ?? "unscoped"}
       // 不在 side-pane tab 体系里：跳过 residency 上报（main 按 renderer scope 找不到会报错）。
       reportResidency={false}
       chrome="none"
@@ -330,14 +355,25 @@ export function ExtensionBrowserPageOverlay({
     }
   }, [plugins, residentPanel]);
 
-  const [commandRequest, setCommandRequest] = useState<DispatchedBrowserCommand | null>(null);
+  // 命令钉死在派发时刻的激活页签：commandRequest 状态若跟随「当前激活」派发，
+  // 页签关闭后激活位顺移，幸存页签的视图实例没消费过旧命令 id，会把陈旧命令
+  // （如 popup 开新页签补发的 navigate）当成自己的执行——表现为关页签后幸存页
+  // 变成了被关页签的地址。派发时同步读 store（popup 流程先 addBrowserSurfaceTab
+  // 再派发，此刻激活已是新页签）；命令随目标页签存活，页签关闭即作废。
+  const [commandDispatch, setCommandDispatch] = useState<{
+    tabId: string;
+    request: DispatchedBrowserCommand;
+  } | null>(null);
   const [surfaceState, setSurfaceState] = useState<PluginPanelBrowserState>(
     EMPTY_BROWSER_SURFACE_STATE,
   );
   const commandSeqRef = useRef(0);
   const handleBrowserCommand = useCallback((command: PluginPanelBrowserCommand) => {
     commandSeqRef.current += 1;
-    setCommandRequest({ id: `ext-browser-${commandSeqRef.current}`, ...command });
+    setCommandDispatch({
+      tabId: useExtensionBrowserSurfaceStore.getState().activeTabId ?? "",
+      request: { id: `ext-browser-${commandSeqRef.current}`, ...command },
+    });
   }, []);
   // 多标签（U3-19）：每个标签独立 `<webview>` guest，chrome 状态按标签记账；
   // 插件 chrome 与 Header 标题只跟随「激活标签」（隐藏标签不推送也不镜像）。
@@ -490,6 +526,73 @@ export function ExtensionBrowserPageOverlay({
   // 从 URL 导入（U3-19）：渲染器 fetch 受 CSP/CORS 限制，正文经 main 代取（userscriptFetchUrl）。
   const platform = usePlatform();
   const requestConfirmation = useConfirmDialog();
+  // ── 页签↔会话绑定（用户显式授权）：绑定后 attach 冻结 owner.sessionId，绑定会话可
+  // 经 browser.user.openTabs() 发现并 claimTab 接管该页签。workspaceKey 与 attach 载荷
+  // 口径一致（UnifiedBrowserView 内部同公式）；bindingByTab 按引用稳定，渲染循环直接取。
+  const bindWorkspaceKey = workspaceIdentity?.trim() || workspacePath;
+  const { workspaceShellZCodeState } = useWorkspaceShellZCodeState(workspacePath ?? "", workspaceIdentity);
+  const activeSessionId = workspaceShellZCodeState.activeTaskId;
+  const bindingByTab = useBrowserTabBindingStore((state) =>
+    bindWorkspaceKey ? state.byWorkspace[bindWorkspaceKey] : undefined,
+  );
+  const [bindDialogOpen, setBindDialogOpen] = useState(false);
+  const activeTabBinding = activeTabId ? (bindingByTab?.[activeTabId] ?? null) : null;
+  // 「新建会话并绑定」的挂起态：startDraft 后 activeTaskId 为 null，首条消息创建真实
+  // 会话时才出现 sessionId——届时自动补绑。fromSessionId 防误绑（发起前已有的会话 id），
+  // armedAt 供补绑时校验"确实是新建的会话"（用户中途点开旧会话则放弃）。
+  const pendingBindRef = useRef<{
+    tabId: string;
+    fromSessionId: string | null;
+    armedAt: number;
+  } | null>(null);
+  const sessionsIndex = useWorkspaceSessionsIndexItems(
+    useMemo(
+      () => (workspacePath ? [{ workspacePath, workspaceIdentity }] : []),
+      [workspacePath, workspaceIdentity],
+    ),
+  );
+  const sessionItems = sessionsIndex.items;
+  // 绑定显示用标题解析：优先取 sessions index 的实时标题（首条消息后标题会更新），
+  // 回退到绑定瞬间记下的 title——「绑定当前会话/新建补绑」可能两者皆无（显示未命名）。
+  const resolveSessionTitle = useCallback(
+    (sessionId: string) => sessionItems.find((task) => task.taskId === sessionId)?.title ?? null,
+    [sessionItems],
+  );
+  // 选择会话的搜索（对接 ⌘K「搜索」会话域）：走窗口级任务列表（标题 + 会话正文 snippet，
+  // 服务端检索），无关键字时回落到 sessions index 全量列表。订阅只在弹窗打开时挂。
+  const [sessionFilter, setSessionFilter] = useState("");
+  const bindWorkspaceTab = useTabStore((state) => {
+    if (!workspacePath) return undefined;
+    const key = workspaceIdentity?.trim() || workspacePath;
+    return state.tabs.find(
+      (tab): tab is WorkspaceTabState =>
+        isWorkspaceTab(tab) &&
+        tab.workspacePath === workspacePath &&
+        (tab.workspaceIdentity?.trim() || tab.workspacePath) === key,
+    );
+  });
+  const bindListWorkspaceTabs = useMemo(
+    () => (bindDialogOpen && bindWorkspaceTab ? [bindWorkspaceTab] : []),
+    [bindDialogOpen, bindWorkspaceTab],
+  );
+  const searchedTaskList = useGlobalTaskList({
+    kind: "active",
+    workspaceTabs: bindListWorkspaceTabs,
+    sortBy: "updated",
+    searchQuery: bindDialogOpen ? sessionFilter.trim() : "",
+    expanded: false,
+    collapsedLimit: 30,
+  });
+  const bindSessionRows = useMemo(() => {
+    if (!sessionFilter.trim()) {
+      return sessionItems.map((task) => ({ taskId: task.taskId, title: task.title, snippet: null as string | null }));
+    }
+    return searchedTaskList.items.map((task) => ({
+      taskId: task.taskId,
+      title: task.title,
+      snippet: task.searchSnippets?.[0] ?? task.searchSnippet ?? null,
+    }));
+  }, [sessionFilter, sessionItems, searchedTaskList.items]);
   // ── 书签栏（U3-19 Chrome 语义）：左端入口菜单 + 根层平铺；文件夹下拉、条目右键、导入。
   const [bookmarkFolderDialog, setBookmarkFolderDialog] = useState<{
     mode: "new-folder" | "rename";
@@ -777,6 +880,15 @@ export function ExtensionBrowserPageOverlay({
   // kind:"browser" 的 active 由本浮层承接；没有 active 时按常驻面板 hidden 保活。
   const shown = active?.kind === "browser" ? active : null;
   const mountedPanel = shown ?? residentPanel;
+  // keep-alive 陷阱：浮层 hidden 时 React 树仍存活，Radix portal 的弹窗照样渲染在
+  // document.body 上——用户在 A 工作区开过弹窗再切走，会残留一个看不见拥有者的
+  // "幽灵弹窗"，与 B 工作区新开的弹窗叠出"多出来一块"。隐藏即收起全部浮层弹窗。
+  useEffect(() => {
+    if (shown) return;
+    setBindDialogOpen(false);
+    setBookmarkFolderDialog(null);
+    setSessionFilter("");
+  }, [shown]);
   // 标签切换：插件 chrome 显示目标标签最近一次上报的状态（隐藏中的标签不会主动推送）。
   activeTabIdRef.current = activeTabId;
   useEffect(() => {
@@ -792,6 +904,71 @@ export function ExtensionBrowserPageOverlay({
       close();
     }
   }, [close, residentPanel, tabs.length]);
+
+  // ── 绑定 / 关页签的 main 侧清理：换绑重开 guest（main 拒绝已 attach tabId 换会话身份），
+  // 而 webview 销毁只触发 rebind 不关 tab——必须显式 closeTab 旧 key，否则旧绑定会话的
+  // openTabs 会留僵尸页签。closeTab 校验 payload.sessionId 与 owner 一致，绑定/未绑定分别带。
+  const browserPanelKey = mountedPanel
+    ? `${mountedPanel.pluginId}::${mountedPanel.panelId}`
+    : null;
+  const closeBrowserTabOnMain = useCallback(
+    (tabId: string) => {
+      if (!bindWorkspaceKey || !browserPanelKey || !platform.browserViewCloseTab) return;
+      const entry = useBrowserTabBindingStore.getState().byWorkspace[bindWorkspaceKey]?.[tabId];
+      platform
+        .browserViewCloseTab({
+          tabId: browserSurfaceKey(browserPanelKey, tabId, entry?.gen ?? 0),
+          workspaceKey: bindWorkspaceKey,
+          remoteSessionId,
+          sessionId: entry?.sessionId ?? "unscoped",
+        })
+        .catch(() => {
+          // deferEmptyGuest 空白页可能从未 attach（main 无此 tab）：best-effort，忽略。
+        });
+    },
+    [bindWorkspaceKey, browserPanelKey, platform, remoteSessionId],
+  );
+  const handleBindSession = useCallback(
+    (tabId: string, sessionId: string | null, sessionTitle?: string) => {
+      if (!bindWorkspaceKey) return;
+      const prev =
+        useBrowserTabBindingStore.getState().byWorkspace[bindWorkspaceKey]?.[tabId] ?? null;
+      if ((prev?.sessionId ?? null) === sessionId) return;
+      closeBrowserTabOnMain(tabId);
+      if (sessionId) {
+        useBrowserTabBindingStore.getState().bindTab(bindWorkspaceKey, tabId, sessionId, sessionTitle);
+      } else {
+        useBrowserTabBindingStore.getState().unbindTab(bindWorkspaceKey, tabId);
+      }
+    },
+    [bindWorkspaceKey, closeBrowserTabOnMain],
+  );
+  const handleCloseBrowserTab = useCallback(
+    (tabId: string) => {
+      closeBrowserTabOnMain(tabId);
+      closeBrowserSurfaceTab(tabId);
+    },
+    [closeBrowserTabOnMain],
+  );
+  // 页签关闭 / 面板重置后清理孤儿绑定条目（绑定 store 按 tabId 记账，浮层只认现存页签）。
+  useEffect(() => {
+    if (!bindWorkspaceKey) return;
+    useBrowserTabBindingStore
+      .getState()
+      .pruneTabs(bindWorkspaceKey, new Set(tabs.map((tab) => tab.id)));
+  }, [bindWorkspaceKey, tabs]);
+  // 挂起的「新建会话并绑定」：activeTaskId 从 null 出现（或从发起前的会话切走）即补绑。
+  // 防误绑：只补绑"新建出来的会话"——sessions index 里 createdAt 必须晚于挂起时刻
+  // （2s 容差），用户中途点开旧会话（createdAt 更早）视为放弃不绑。索引未跟上时放行，
+  // 标题随后由 resolveSessionTitle 实时补齐。
+  useEffect(() => {
+    const pending = pendingBindRef.current;
+    if (!pending || !activeSessionId || activeSessionId === pending.fromSessionId) return;
+    pendingBindRef.current = null;
+    const task = sessionItems.find((item) => item.taskId === activeSessionId);
+    if (task && task.createdAt < pending.armedAt - 2000) return;
+    handleBindSession(pending.tabId, activeSessionId, task?.title);
+  }, [activeSessionId, handleBindSession, sessionItems]);
 
   const pluginService: IPluginManagementService =
     targetServiceResolution.services.pluginManagementService;
@@ -890,13 +1067,19 @@ export function ExtensionBrowserPageOverlay({
             >
               {tab.title || tab.lastUrl || intl.formatMessage({ id: "browser.tabUntitled" })}
             </span>
+            {bindingByTab?.[tab.id]?.sessionId ? (
+              <Link2Icon
+                className="size-3 shrink-0 text-primary"
+                aria-label={intl.formatMessage({ id: "browser.bindSessionChip" })}
+              />
+            ) : null}
             <button
               type="button"
               aria-label={intl.formatMessage({ id: "browser.tabClose" })}
               className="shrink-0 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-surface-hover"
               onClick={(event) => {
                 event.stopPropagation();
-                closeBrowserSurfaceTab(tab.id);
+                handleCloseBrowserTab(tab.id);
               }}
             >
               <XIcon className="size-3" aria-hidden="true" />
@@ -954,6 +1137,24 @@ export function ExtensionBrowserPageOverlay({
           onClick={handleBookmarkToggle}
         >
           <StarIcon className="size-4" fill={isCurrentPageBookmarked ? "currentColor" : "none"} aria-hidden="true" />
+        </Button>
+        {/* 绑定会话（用户显式授权）：绑定会话可发现并接管此页签；已绑定时高亮。
+            空白页签同样可绑——AI 接管后可以先导航再操作，不设 surfaceUrl 门控。 */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={intl.formatMessage({
+            id: activeTabBinding?.sessionId ? "browser.unbindSession" : "browser.bindSession",
+          })}
+          data-testid="extension-browser-session-bind"
+          className={cn(
+            "m-auto mr-1 shrink-0 hover:bg-surface-hover [app-region:no-drag]",
+            activeTabBinding?.sessionId && "bg-surface-hover text-primary",
+          )}
+          onClick={() => setBindDialogOpen(true)}
+        >
+          <Link2Icon className="size-4" aria-hidden="true" />
         </Button>
         <Button
           type="button"
@@ -1203,7 +1404,9 @@ export function ExtensionBrowserPageOverlay({
             workspacePath={workspacePath}
             workspaceIdentity={workspaceIdentity}
             remoteSessionId={remoteSessionId}
-            commandRequest={tab.id === activeTabId ? commandRequest : null}
+            boundSessionId={bindingByTab?.[tab.id]?.sessionId ?? null}
+            bindGen={bindingByTab?.[tab.id]?.gen ?? 0}
+            commandRequest={tab.id === commandDispatch?.tabId ? commandDispatch.request : null}
             onChromeStateChange={(state) => handleChromeStateChange(tab.id, state)}
             onPageMetadataChange={(metadata) => handlePageMetadataChange(tab.id, metadata)}
             browserContextMenu={browserContextMenu}
@@ -1466,7 +1669,7 @@ export function ExtensionBrowserPageOverlay({
       </div>
       {/* 书签文件夹命名（新建 / 重命名共用一个轻量对话框）；hidden file input 承载导入。 */}
       <Dialog
-        open={bookmarkFolderDialog !== null}
+        open={Boolean(shown) && bookmarkFolderDialog !== null}
         onOpenChange={(open) => {
           if (!open) setBookmarkFolderDialog(null);
         }}
@@ -1516,6 +1719,159 @@ export function ExtensionBrowserPageOverlay({
         className="hidden"
         onChange={(event) => void handleBookmarkFilePicked(event)}
       />
+      {/* 绑定会话弹窗：作用于激活页签——当前会话一键绑 / 从 workspace 会话列表挑 /
+          新建会话（startDraft 后首条消息创建会话时自动补绑）。
+          [&>*]:min-w-0：grid 容器的 item 默认 min-width:auto，「绑定当前会话：<长标题>」
+          这类不可断行内容会把隐式轨道撑到比卡片还宽，整体右侧溢出（"多出来一块"）。 */}
+      <Dialog open={Boolean(shown) && bindDialogOpen} onOpenChange={setBindDialogOpen}>
+        <DialogContent className="sm:max-w-md [&>*]:min-w-0" data-testid="extension-browser-bind-dialog">
+          <DialogHeader>
+            <DialogTitle>{intl.formatMessage({ id: "browser.bindSessionTitle" })}</DialogTitle>
+          </DialogHeader>
+          <p className="text-ui-caption text-foreground-subtle">
+            {intl.formatMessage({ id: "browser.bindSessionHint" })}
+          </p>
+          {activeTabBinding?.sessionId ? (
+            <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
+              <span className="min-w-0 flex-1 truncate text-ui-caption">
+                {intl.formatMessage(
+                  { id: "browser.boundTo" },
+                  {
+                    title:
+                      (activeTabBinding?.sessionId
+                        ? resolveSessionTitle(activeTabBinding.sessionId)
+                        : null) ??
+                      activeTabBinding?.title ??
+                      intl.formatMessage({ id: "browser.bindSessionUntitled" }),
+                  },
+                )}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="extension-browser-bind-unbind"
+                onClick={() => {
+                  if (!activeTabId) return;
+                  handleBindSession(activeTabId, null);
+                }}
+              >
+                {intl.formatMessage({ id: "browser.unbindSession" })}
+              </Button>
+            </div>
+          ) : null}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-ui-caption font-medium">
+              {intl.formatMessage({ id: "browser.bindCurrentSection" })}
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              className="justify-start"
+              data-testid="extension-browser-bind-current"
+              disabled={
+                !activeSessionId || (activeTabBinding?.sessionId ?? null) === activeSessionId
+              }
+              onClick={() => {
+                if (!activeTabId || !activeSessionId) return;
+                handleBindSession(
+                  activeTabId,
+                  activeSessionId,
+                  resolveSessionTitle(activeSessionId) ?? undefined,
+                );
+                setBindDialogOpen(false);
+              }}
+            >
+              <span className="min-w-0 flex-1 truncate text-left">
+                {activeSessionId
+                  ? intl.formatMessage(
+                      { id: "browser.bindCurrentSessionTitle" },
+                      {
+                        title:
+                          resolveSessionTitle(activeSessionId) ??
+                          intl.formatMessage({ id: "browser.bindSessionUntitled" }),
+                      },
+                    )
+                  : intl.formatMessage({ id: "browser.bindNoActiveSession" })}
+              </span>
+            </Button>
+          </div>
+          <div className="flex min-h-0 flex-col gap-1.5">
+            <span className="text-ui-caption font-medium">
+              {intl.formatMessage({ id: "browser.bindPickSection" })}
+            </span>
+            <Input
+              value={sessionFilter}
+              onChange={(event) => setSessionFilter(event.target.value)}
+              placeholder={intl.formatMessage({ id: "browser.bindSearchPlaceholder" })}
+              data-testid="extension-browser-bind-search"
+              className="h-8"
+            />
+            <div className="max-h-48 overflow-y-auto rounded-md border border-border">
+              {bindSessionRows.length === 0 ? (
+                <div className="px-3 py-3 text-ui-caption text-foreground-subtle">
+                  {intl.formatMessage({
+                    id: sessionFilter.trim() ? "browser.bindSessionNoMatch" : "browser.bindSessionEmpty",
+                  })}
+                </div>
+              ) : (
+                bindSessionRows.map((task) => {
+                  const bound = (activeTabBinding?.sessionId ?? null) === task.taskId;
+                  return (
+                    <button
+                      key={task.taskId}
+                      type="button"
+                      className={cn(
+                        "flex w-full items-center gap-2 px-3 py-1.5 text-left text-ui-caption hover:bg-surface-hover",
+                        bound && "text-primary",
+                      )}
+                      onClick={() => {
+                        if (!activeTabId) return;
+                        handleBindSession(activeTabId, task.taskId, task.title);
+                        setBindDialogOpen(false);
+                      }}
+                    >
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="min-w-0 flex-1 truncate">{task.title || task.taskId}</span>
+                        {task.snippet ? (
+                          <span className="min-w-0 flex-1 truncate text-foreground-subtle/80">
+                            {task.snippet}
+                          </span>
+                        ) : null}
+                      </span>
+                      {bound ? <Link2Icon className="size-3 shrink-0" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="extension-browser-bind-new"
+              onClick={() => {
+                if (!activeTabId || !workspacePath) return;
+                pendingBindRef.current = {
+                  tabId: activeTabId,
+                  fromSessionId: activeSessionId,
+                  armedAt: Date.now(),
+                };
+                // 与侧栏「新建任务」同款动线：先退出 workbench 分组、回到主 pane，再进草稿态。
+                useWorkbenchGroupStore.getState().deactivateActiveGroup();
+                usePaneLayoutStore.getState().resetToPrimaryPane();
+                useZCodeSessionStore
+                  .getState()
+                  .startDraft(workspacePath, undefined, workspaceIdentity ?? undefined);
+                setBindDialogOpen(false);
+              }}
+            >
+              {intl.formatMessage({ id: "browser.bindNewSession" })}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

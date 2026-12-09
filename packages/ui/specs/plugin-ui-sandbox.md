@@ -396,6 +396,43 @@
 >      CDP 实测：favicon img 加载、14 条数据 ⋯ 折叠出现且不再滚动、折叠菜单含溢出条目、
 >      拖拽排序 [甲乙丙]→[丙甲乙]、拖「乙站」入「测试夹」folder children 追加、文件夹
 >      下拉含子项 + 重命名/删除。
+>  17. **页签↔会话绑定（用户显式授权）**（2026-12-09 用户：浏览器窗口里创建/选择 session
+>      与页签强行关联）。绑定 store（`zcode.browser-tab-bindings.v1`，按 workspace 分桶：
+>      `{sessionId, gen, title, boundAt}`，解绑留 sessionId=null tombstone 只保留 gen）。
+>      绑定后 BrowserSurfaceViewport 的 attach 载荷携带绑定 sessionId（HumanBrowserView
+>      rest 透传），main 把它冻进 tab.owner——绑定会话可经 browser.user.openTabs() 发现并
+>      claimTab 接管；未绑定沿用 "unscoped" 哨兵（任何会话不可见，不泄漏）。换绑必须换
+>      key 重挂 guest：main 拒绝已 attach tabId 换会话身份（session-mismatch，且 webview
+>      销毁只触发 rebind 不关 tab），故每次 bind/unbind 递增 gen 给 browserKey 加
+>      `#b{gen}` 后缀，并显式 `browserViewCloseTab` 旧 key（payload sessionId 须与 owner
+>      一致；closeTab 后 closedTabIds 永拒复用，gen 落盘防 HMR 重挂后 key 回退）。UI：
+>      工具条 Link2 按钮（testid extension-browser-session-bind，已绑定高亮）→ 弹窗三路
+>      （绑定当前会话=activeTaskId / workspace 会话列表 useWorkspaceSessionsIndexItems /
+>      新建会话并绑定=startDraft + 挂起态在 activeTaskId null→id 出现时自动补绑）；
+>      页签条绑定 chip（Link2Icon）。关页签补 closeTab IPC（顺带修掉未绑定页签此前不
+>      清理 main 侧 ManagedTab 的泄漏）；孤儿绑定条目随 tabs 变化 prune。绑定≠遥控：
+>      仅授权元数据，会话发起浏览器命令时才产生运行时效果。
+>      17a.（同日修正）标题显示三修：「绑定当前会话」路径补存标题（此前只记 sessionId
+>      显示成未命名）；已绑定行标题一律先经 sessions index 实时解析（会话改名自动跟随）
+>      再回退 binding.title；「新建会话并绑定」补绑加 armedAt+createdAt 校验（2s 容差，
+>      用户中途点开旧会话则放弃补绑防误绑），startDraft 前补 deactivateActiveGroup +
+>      resetToPrimaryPane 与侧栏新建动线对齐。另实测确认：关闭页签/浏览器页会随 prune
+>      清掉对应 workspace 的绑定（页签是绑定载体）；侧栏「项目」分区折叠（持久化偏好
+>      projectsExpanded:false）会藏掉全部项目任务，易被误读为"任务丢失"。
+>      17b.（同日修正）弹窗右侧溢出"多出来一块"根因：DialogContent 是 grid 容器，grid
+>      item 默认 min-width:auto——「绑定当前会话：<长标题>」不可断行，把唯一隐式轨道
+>      顶到 491.8px > 卡片 448px，全部子行跟随轨道溢出卡片右侧 61px（CDP 实测数据）。
+>      修复：DialogContent 加 `[&>*]:min-w-0`，轨道收回 414px、零溢出，长标题截断。
+>      附带真实隐患一并修掉：keep-alive 浮层 hidden 时 React 树存活，Radix portal 弹窗
+>      仍渲染在 body 上（A 工作区开的弹窗切走后残留幽灵）——绑定弹窗与书签文件夹弹窗
+>      open 条件统一加 Boolean(shown) 门控 + 隐藏时收起状态，CDP 实测开弹窗→关页后
+>      弹窗彻底离开 DOM。绑定当前会话按钮同步显示实时会话名（无会话时显示引导文案
+>      并禁用）。
+>      17c.（同日）选择会话对接 ⌘K「搜索」会话域：对话框内搜索框走 useGlobalTaskList
+>      （窗口级任务列表，workspaceTab 从 TabStoreProvider 按 path+identity 匹配，订阅
+>      仅弹窗打开时挂）——服务端检索标题+会话正文，命中行带 snippet 次行展示；无关键
+>      字回落 sessions index 全量列表（running 置顶+updatedAt 降序，草稿已过滤——即
+>      侧栏任务列表同源数据）。空白页签可绑定（去掉绑定按钮 surfaceUrl 门控）。
 
 ## 背景与问题
 
