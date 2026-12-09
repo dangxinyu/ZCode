@@ -33,6 +33,11 @@ export const OFFICIAL_NODE_REPL_HOST_PLUGIN_NAME = "node-repl-host";
 export const OFFICIAL_NODE_REPL_HOST_PLUGIN_ID = `${OFFICIAL_NODE_REPL_HOST_PLUGIN_NAME}@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}`;
 const OFFICIAL_CUA_PLUGIN_NAME = "computer-use";
 export const OFFICIAL_CUA_PLUGIN_ID = `${OFFICIAL_CUA_PLUGIN_NAME}@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}`;
+// 浏览器面板（U3-19）：随包内置的 UI 面板插件，原 zcode-plugins 仓库 web-browser 扩展插件
+// 已整体迁入 monorepo（2026-12-09）。P9 同源边界为其开出的「官方迁到声明段」通路见
+// adapters/specs/plugin-manifest-extensions.md 决策 9 与 ui-sandbox spec。
+const OFFICIAL_WEB_BROWSER_PLUGIN_NAME = "web-browser";
+export const OFFICIAL_WEB_BROWSER_PLUGIN_ID = `${OFFICIAL_WEB_BROWSER_PLUGIN_NAME}@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}`;
 
 export interface OfficialPluginDefinition {
   // 内容型 plugin (无 MCP server / 无系统依赖) 可以设为 true,
@@ -151,6 +156,35 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
     // 插件 package/manifest 升版时遗漏官方 seed 版本，会继续加载旧缓存目录。
     // package、manifest、definition 三处版本应保持一致，避免发布内容和安装版本再次分叉。
     version: "0.5.1",
+  },
+  {
+    // 浏览器面板：随包内置（原扩展插件迁入，用户拍板 2026-12-09）。无 tools、无 skill，
+    // 纯 UI 面板（kind:"browser" 承接 + settings-nav-item 设置页），defaultEnabled 语义
+    // 不触碰「首启注入工具集」顾虑；P9 门已按声明段通路对官方面板开放（spec 决策 9）。
+    defaultEnabled: true,
+    listing: {
+      author: ZAI_AUTHOR,
+      category: "productivity",
+      displayName: "Browser",
+      displayName_i18n: { "zh-CN": "浏览器" },
+      // 无独立 CDN 图标；入口图标由宿主 sidebar-item 槽位内置图标承担（manifest 未声明 icon
+      // 时回退宿主图标），listing icon 仅市场详情页使用，指向占位基座图标避免 404。
+      icon: `${OFFICIAL_PLUGIN_ASSETS_BASE_URL}/browser-use/icon.png`,
+      description_i18n: {
+        "zh-CN": "内嵌浏览器面板：多页签浏览网页，页签可与当前会话绑定协作。",
+      },
+    },
+    name: OFFICIAL_WEB_BROWSER_PLUGIN_NAME,
+    // 设置页已转宿主原生设置分区（settings.browserPanel），插件只剩 chrome 面板页面。
+    requiredSeedPaths: [".zcode-plugin/plugin.json", "ui/browser.html"],
+    rootCandidates: [
+      "packages/web-browser-plugin",
+      "../web-browser-plugin",
+      "../../web-browser-plugin",
+      "../../../web-browser-plugin",
+    ],
+    // 与 .zcode-plugin/plugin.json 的 version 同源；升版时三处同步。
+    version: "0.1.0",
   },
   ...(
     [

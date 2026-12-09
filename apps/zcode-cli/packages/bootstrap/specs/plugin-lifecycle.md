@@ -96,6 +96,12 @@ L13. **市场存量文件不自动删除**：`known_marketplaces.json`、`market
     路径 / 执行删除），**不接任何启动路径**；本机清理由用户按最终回复里的命令自行决定。
     官方市场目录 `marketplaces/zcode-plugins-official` 与 `cache/zcode-plugins-official`
     仍在支撑官方插件恢复，永远不进清理集合。
+    附（2026-12-09）：随包内置 UI 面板插件 **web-browser**（U3-19）按官方 seed 单元随包发布——
+    源码 `apps/zcode-cli/packages/web-browser-plugin/`，`OFFICIAL_PLUGIN_DEFINITIONS`
+    defaultEnabled 注册，桌面打包暂存 `packages/web-browser-plugin`；其 UI 面板挂载走
+    manifest spec P9 的 2026-12-09 官方通路。原 `extensions/web-browser` 安装副本已随迁移
+    移除（备份 `/tmp/zc-web-browser-plugin-backup`），其 `web-browser@extension` plugin-data
+    按 L12 孤儿清理于下次协议 server 启动自动删除。
 
 ### E. zip 导入与 workspace 级目录（⑤）——裁剪
 

@@ -37,13 +37,14 @@ export function ExtensionPanelPageOverlay({
 
   // 修复依据（U3-7）：全页面板的 active 状态此前没有所有者盯插件投影——插件被停用 / 卸载后
   // 槽位容器随投影消失，但浮层会带着沙箱 iframe 残留。这里以同一份 pluginManagementStore
-  // 投影为事实源：活跃页对应的插件不再「extension 来源且启用」时立即关闭（无第二状态）。
+  // 投影为事实源：活跃页对应的插件不再「extension/official 来源且启用」时立即关闭（无第二状态）。
   useEffect(() => {
     if (!active) return;
     const stillMounted = plugins.some(
       (plugin) =>
         plugin.id === active.pluginId &&
-        plugin.source === "extension" &&
+        // P9 通路（spec 决策 9）：随包内置 UI 面板插件（web-browser，U3-19）与 extension 同权。
+        (plugin.source === "extension" || plugin.source === "official") &&
         plugin.enabled &&
         plugin.ui?.panels.some((panel) => panel.id === active.panelId),
     );

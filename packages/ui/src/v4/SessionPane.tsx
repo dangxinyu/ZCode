@@ -287,6 +287,7 @@ import {
   type ConversationSelectionReference,
 } from "@/lib/conversationSelectionReference.js";
 import { ExtensionComposerStrip } from "@/extensionPanels/ExtensionComposerStrip.js";
+import { BrowserBindingCapsule } from "@/browser-use/BrowserBindingCapsule.js";
 import { ExtensionDraftShortcutRow } from "@/extensionPanels/ExtensionDraftEntries.js";
 import { ExtensionFloatingLayer } from "@/extensionPanels/ExtensionFloatingLayer.js";
 
@@ -4689,6 +4690,12 @@ export function SessionPane({
               {statusCapsules}
               {/* 区块 3：composer-strip 槽位 = 状态胶囊同排的插件气泡入口（视觉终版）。 */}
               <ExtensionComposerStrip
+                workspacePath={workspacePath}
+                workspaceIdentity={workspaceIdentity}
+                sessionId={sessionId}
+              />
+              {/* U3-19 绑定回流：会话被浏览器页签绑定时给一个气泡，点击跳回该页签。 */}
+              <BrowserBindingCapsule
                 workspacePath={workspacePath}
                 workspaceIdentity={workspaceIdentity}
                 sessionId={sessionId}

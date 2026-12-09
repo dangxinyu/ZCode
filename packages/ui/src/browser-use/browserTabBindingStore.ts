@@ -70,6 +70,23 @@ function persist(byWorkspace: Record<string, WorkspaceBindings>): void {
   }
 }
 
+/** 反向查询：某会话当前绑定的页签（按绑定时间倒序）。tombstone（sessionId null）天然不命中。 */
+export function selectSessionBoundTabs(
+  state: Pick<BrowserTabBindingState, "byWorkspace">,
+  workspaceKey: string,
+  sessionId: string,
+): { tabId: string; gen: number; boundAt: number }[] {
+  const bucket = state.byWorkspace[workspaceKey];
+  if (!bucket) return [];
+  const hits: { tabId: string; gen: number; boundAt: number }[] = [];
+  for (const [tabId, entry] of Object.entries(bucket)) {
+    if (entry.sessionId === sessionId) {
+      hits.push({ tabId, gen: entry.gen, boundAt: entry.boundAt });
+    }
+  }
+  return hits.sort((a, b) => b.boundAt - a.boundAt);
+}
+
 export const useBrowserTabBindingStore = create<BrowserTabBindingState>((setState, getState) => ({
   byWorkspace: loadPersisted(),
   bindTab: (workspaceKey, tabId, sessionId, title) => {

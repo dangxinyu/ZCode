@@ -245,6 +245,15 @@ export function BrowserSettingsSection({
   return (
     <div className="space-y-5">
       <section className="space-y-3">
+        {/* 模块标题（用户反馈 2026-12-09：与「浏览器面板」模块并列后必须一眼区分谁是谁）。 */}
+        <div>
+          <div className="text-ui-base font-medium text-foreground">
+            {intl.formatMessage({ id: "settings.browser.module.aiControl" })}
+          </div>
+          <div className="mt-0.5 text-ui-sm text-foreground-subtle">
+            {intl.formatMessage({ id: "settings.browser.module.aiControlDescription" })}
+          </div>
+        </div>
         <SettingsGroupCard>
           <SettingsRow
             label={intl.formatMessage({ id: "settings.browser.control.title" })}

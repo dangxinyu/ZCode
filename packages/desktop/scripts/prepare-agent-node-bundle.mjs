@@ -111,6 +111,15 @@ const officialPluginPackages = [
     runtimeBuildScript: "scripts/build.mjs",
     stagedPath: "packages/node-repl-host",
   },
+
+  {
+    // 浏览器面板（U3-19）：纯静态 UI 面板插件（kind:"browser"），无 runtime、无构建步骤，
+    // 整目录按白名单原样入包；生产包首启 filesystem seed 依赖这里的暂存。
+    packageName: "@zcode/web-browser-plugin",
+    relativePath: "apps/zcode-cli/packages/web-browser-plugin",
+    requiresRuntime: false,
+    stagedPath: "packages/web-browser-plugin",
+  },
 ];
 const includedOfficialPluginTopLevelPaths = new Set([
   ".mcp.json",
@@ -124,6 +133,8 @@ const includedOfficialPluginTopLevelPaths = new Set([
   "hooks",
   "output-styles",
   "package.json",
+  // UI 面板插件（web-browser）的面板页面静态资源，与 bootstrap seed 白名单同口径。
+  "ui",
   "scripts",
   "skills",
   "templates",

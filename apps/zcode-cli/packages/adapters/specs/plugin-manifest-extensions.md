@@ -81,6 +81,12 @@ P7. **插件内名称唯一**：工具名、面板 id 各自唯一，重复保�
 P8. 清单兼容 `.zcode-plugin/`、`.claude-plugin/`、`.codex-plugin/` 三种目录约定（现有 `findManifest`）。
 P9. **官方插件的清单里出现声明段时同样解析与校验**（规则一致），但运行时不接入——官方插件的能力
     接入继续走现有硬编码（`plugin-runtime-features.ts` 等），不迁移到声明段。
+    （2026-12-09 通路启用：随包内置的 UI 面板插件 **web-browser**（U3-19，源码
+    `apps/zcode-cli/packages/web-browser-plugin/`）成为第一个例外——其 `ui.panels` 声明按
+    extension 同权接入运行时（面板挂载投影、overlay/dock/dialog 盯守、bootstrap
+    `resolvePanelRuntimePlugin` 已按 `source ∈ {extension, official}` 放宽；扩展插件 settings
+    分区仍不收录官方插件，官方面板继续在官方分区启停）。官方清单由本仓库自维护 + 官方缓存
+    由 seed 原子落盘，信任面等同 extension；其余官方插件维持「只展示不接入」。）
 
 ### B. 组件枚举与投影（三版一致）
 
@@ -388,6 +394,8 @@ kind enum 加值要求 UI 版本 ≥ CLI 版本；市场命令删除要求 CLI �
    在区块 2 的 spec 里作为增强提出。
 9. **官方插件清单里的声明段**：维持 P9（统一解析、不接运行时）。理由：官方清单由我们自己维护，
    不会出现误导性声明；且这是官方插件未来迁到声明段的通路。若将来详情页出现混淆再收窄。
+   （2026-12-09 通路部分启用：web-browser 随包内置走该通路挂载 UI 面板，见 P9 附注；
+   工具/skill 等其余声明段的运行时接入仍走硬编码，通路对它们保持关闭。）
 10. **遗留技术项不再征询，按本 spec 现状执行**：清单段校验用 Zod（adapters 既有依赖，见
    「接口」一节）；工具 `description` / 面板 `title` 必填非空（详情页不伪造描述，区块 2 的模型
    也靠它决定何时调用）；`location` 是面板挂载位置的枚举（`side-pane` / `settings-section`，

@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>浏览器</title>
+<style>
+  /* chrome 区由宿主给 56px 高的行；面板自绘工具条。跟随 host-info.theme 换色。 */
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; align-items: center; gap: 6px;
+    padding: 0 8px;
+    font: 12px/1 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+    background: #16181d; color: #d7dae0;
+  }
+  body[data-theme="light"] { background: #f7f7f8; color: #2c2c2e; }
+  button {
+    flex: none; width: 28px; height: 28px; padding: 0;
+    border: 0; border-radius: 6px; cursor: pointer;
+    background: transparent; color: inherit; font-size: 14px;
+  }
+  button:hover:not(:disabled) { background: rgba(128, 128, 128, 0.18); }
+  button:disabled { opacity: 0.35; cursor: default; }
+  form { flex: 1; min-width: 0; margin: 0; }
+  input {
+    width: 100%; height: 28px; padding: 0 10px;
+    border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 6px;
+    background: rgba(128, 128, 128, 0.10); color: inherit;
+    font: inherit; outline: none;
+  }
+  input:focus { border-color: rgba(90, 140, 255, 0.8); }
+  #status {
+    flex: none; max-width: 260px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+    opacity: 0.55; font-size: 11px;
+  }
+  #status[data-alert="1"] { opacity: 1; color: #e2b344; }
+  /* nocap：整条工具条换成能力缺失提示（56px 行内直接可见）。 */
+  body[data-nocap] #back, body[data-nocap] #forward, body[data-nocap] #cycle,
+  body[data-nocap] #go, body[data-nocap] #status { display: none; }
+  #hint { display: none; flex: 1; min-width: 0; opacity: 0.75; line-height: 1.5; }
+  body[data-nocap] #hint { display: block; }
+</style>
+</head>
+<body>
+  <button id="back" title="后退" disabled>&#8592;</button>
+  <button id="forward" title="前进" disabled>&#8594;</button>
+  <button id="cycle" title="重新加载">&#8635;</button>
+  <form id="go">
+    <input id="url" type="text" placeholder="输入网址，回车打开" autocomplete="off" spellcheck="false" />
+  </form>
+  <span id="status"></span>
+  <div id="hint">
+    宿主未授予 browser-control 能力：确认宿主版本支持浏览器面板（kind:"browser"）、
+    清单 permissions 已声明 browser-control，且插件已重新加载。
+  </div>
+
+<script>
+// 面板侧桥客户端（协议 v1）：宿主在挂载时转交 MessagePort → ready 握手 → host-info；
+// chrome 指令走 host/browser-*（browser-control），承载区状态经 browser-state-changed 事件整帧回推。
+var bridgePort = null;
+var bridgeSeq = 0;
+var bridgePending = {};
+var bridgeHostInfo = null;
+var bridgeWaiters = [];
+var latestState = null;
+var lastError = null;
+
+window.onerror = function (message) {
+  showError("script: " + String(message).slice(0, 80));
+  return false;
+};
+
+var urlInput = document.getElementById("url");
+var statusEl = document.getElementById("status");
+var backBtn = document.getElementById("back");
+var forwardBtn = document.getElementById("forward");
+var cycleBtn = document.getElementById("cycle");
+
+function renderStatus() {
+  // 页面标题在宿主 Header；能力标记已按用户要求移除——这里只报加载与错误。
+  var parts = [];
+  if (lastError) {
+    parts.push(lastError);
+  } else if (latestState && latestState.isLoading) {
+    parts.push("加载中…");
+  }
+  statusEl.textContent = parts.join(" · ");
+}
+function showError(text) {
+  lastError = text;
+  statusEl.dataset.alert = "1";
+  renderStatus();
+}
+function clearError() {
+  if (!lastError) return;
+  lastError = null;
+  delete statusEl.dataset.alert;
+  renderStatus();
+}
+
+function renderState(state) {
+  latestState = state;
+  clearError();
+  // 输入框非编辑中才跟随承载区 URL；编辑中不打断输入。
+  if (document.activeElement !== urlInput) {
+    urlInput.value = state.url || "";
+  }
+  backBtn.disabled = !state.canGoBack;
+  forwardBtn.disabled = !state.canGoForward;
+  cycleBtn.innerHTML = state.isLoading ? "&#10005;" : "&#8635;";
+  cycleBtn.title = state.isLoading ? "停止加载" : "重新加载";
+  renderStatus();
+}
+
+window.addEventListener("message", function (event) {
+  var transferred = event.ports && event.ports[0];
+  if (!transferred || bridgePort) return;
+  bridgePort = transferred;
+  bridgePort.onmessage = function (messageEvent) {
+    var frame = messageEvent.data || {};
+    if (frame.kind === "host-info") {
+      bridgeHostInfo = frame;
+      document.body.dataset.theme = frame.theme === "light" ? "light" : "dark";
+      if (!hasCapability("browser-control")) {
+        document.body.dataset.nocap = "1";
+      }
+      renderStatus();
+      bridgeWaiters.forEach(function (fn) { fn(frame); });
+      bridgeWaiters = [];
+      return;
+    }
+    if (frame.kind === "event") {
+      if (frame.event === "browser-state-changed") renderState(frame.payload || {});
+      // U3-19 右键菜单扩展点：用户点了插件注册的承载区右键菜单项，宿主回传 item id。
+      if (frame.event === "browser-menu-action") openExternalFromMenu(frame.payload || {});
+      return;
+    }
+    if (frame.kind !== "response") return;
+    var handler = bridgePending[frame.id];
+    if (!handler) return;
+    delete bridgePending[frame.id];
+    if (frame.ok) {
+      handler.resolve(frame.result);
+    } else {
+      var error = new Error(frame.error && frame.error.message ? frame.error.message : "bridge error");
+      error.code = frame.error && frame.error.code;
+      handler.reject(error);
+    }
+  };
+  bridgePort.start();
+  bridgePort.postMessage({ kind: "ready", protocolVersion: 1 });
+});
+
+function callHost(method, params) {
+  return new Promise(function (resolve, reject) {
+    if (!bridgePort) {
+      reject(new Error("bridge not ready"));
+      return;
+    }
+    bridgeSeq += 1;
+    var id = "p" + bridgeSeq;
+    bridgePending[id] = { resolve: resolve, reject: reject };
+    bridgePort.postMessage({ kind: "request", id: id, method: method, params: params || {} });
+  });
+}
+
+function onHostInfo(fn) {
+  if (bridgeHostInfo) fn(bridgeHostInfo);
+  else bridgeWaiters.push(fn);
+}
+
+function hasCapability(name) {
+  return !!(bridgeHostInfo && bridgeHostInfo.capabilities &&
+    bridgeHostInfo.capabilities.indexOf(name) >= 0);
+}
+
+function reportError(error) {
+  showError(error && error.code ? "失败(" + error.code + ")" : "失败:" + String(error && error.message ? error.message : error).slice(0, 60));
+}
+
+function navigate(rawUrl) {
+  var url = (rawUrl || "").trim();
+  if (!url) return;
+  // 无协议的输入按域名补 https；其他 scheme 由宿主 fail-closed 拒绝。
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)) url = "https://" + url;
+  callHost("host/browser-navigate", { url: url }).catch(reportError);
+  // 导航后焦点留在地址栏（与真实浏览器 omnibox 一致），继续输入不需要再点。
+  urlInput.focus();
+}
+
+// U3-19 右键菜单扩展点的示例用法：承载区右键 → 「在默认浏览器打开」。
+// 打开的是承载区当前 URL（browser-state-changed 推来的权威状态），走 open-external 能力。
+function openExternalFromMenu() {
+  var url = latestState && latestState.url;
+  if (!url) return;
+  callHost("host/open-external", { url: url }).catch(reportError);
+}
+
+backBtn.addEventListener("click", function () {
+  callHost("host/browser-back").catch(reportError);
+  urlInput.focus();
+});
+forwardBtn.addEventListener("click", function () {
+  callHost("host/browser-forward").catch(reportError);
+  urlInput.focus();
+});
+cycleBtn.addEventListener("click", function () {
+  var method = latestState && latestState.isLoading ? "host/browser-stop" : "host/browser-reload";
+  callHost(method).catch(reportError);
+  urlInput.focus();
+});
+document.getElementById("go").addEventListener("submit", function (event) {
+  event.preventDefault();
+  navigate(urlInput.value);
+});
+urlInput.addEventListener("keydown", function (event) {
+  if (event.key === "Escape") urlInput.blur();
+});
+
+onHostInfo(function () {
+  if (!hasCapability("browser-control")) {
+    backBtn.disabled = true;
+    forwardBtn.disabled = true;
+    cycleBtn.disabled = true;
+    urlInput.disabled = true;
+    return;
+  }
+  // U3-19 右键菜单扩展点：把「在默认浏览器打开」注入宿主承载区右键菜单。
+  // 整体替换式注册，ready 后注册一次；面板重载会重新走 ready 重新注册。
+  // 注册失败不致命（宿主版本过旧等），菜单里少了这项而已，核心 chrome 不受影响。
+  callHost("host/browser-menu-register", {
+    items: [{ id: "open-external", label: "在默认浏览器打开" }],
+  }).catch(function () {});
+  // 宿主已把键盘焦点移交 iframe（autoFocusFrame）；这里自聚焦地址栏，打开即可直接输入。
+  urlInput.focus();
+});
+</script>
+</body>
+</html>

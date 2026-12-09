@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@zcode/web-browser-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "作为官方 ZCode 内置插件发布的浏览器面板（kind:\"browser\"，U3-19）：插件只提供 chrome，网页承载区由宿主渲染。",
+  "license": "Apache-2.0",
+  "type": "module"
+}

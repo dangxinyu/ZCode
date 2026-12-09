@@ -343,7 +343,8 @@ export function ExtensionBrowserPageOverlay({
     const stillMounted = plugins.some(
       (plugin) =>
         plugin.id === residentPanel.pluginId &&
-        plugin.source === "extension" &&
+        // P9 通路（spec 决策 9）：随包内置浏览器面板（web-browser，U3-19）与 extension 同权。
+        (plugin.source === "extension" || plugin.source === "official") &&
         plugin.enabled &&
         plugin.ui?.panels.some((panel) => panel.id === residentPanel.panelId),
     );

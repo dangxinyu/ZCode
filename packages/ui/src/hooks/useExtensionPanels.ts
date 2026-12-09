@@ -78,7 +78,16 @@ export function useExtensionPanels(
     const projections: ExtensionPanelProjection[] = [];
     for (const plugin of plugins) {
       // P9 同源边界（与区块 2 E2-1 同型）：官方 / 存量插件的 ui 声明只展示不挂载。
-      if (plugin.source !== "extension" || !plugin.enabled || !plugin.ui) continue;
+      // 例外：随包内置的 UI 面板插件（web-browser，U3-19）已迁入 monorepo，走 spec 决策 9
+      // 预留的「官方迁到声明段」通路——官方清单由本仓库自维护（官方缓存由 seed 原子落盘），
+      // 信任面等同 extension；存量（source 非 extension/official）依旧不挂载。
+      if (
+        (plugin.source !== "extension" && plugin.source !== "official") ||
+        !plugin.enabled ||
+        !plugin.ui
+      ) {
+        continue;
+      }
       for (const panel of plugin.ui.panels) {
         if (!isExtensionPanelMountPointId(panel.location) || panel.location !== location) continue;
         projections.push({

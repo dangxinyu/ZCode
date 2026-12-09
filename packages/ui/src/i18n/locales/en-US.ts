@@ -864,6 +864,10 @@ const enUS: Record<string, string> = {
   "browser.unbindSession": "Unbind",
   "browser.boundTo": "Bound to: {title}",
   "browser.bindSessionUntitled": "Untitled session",
+  "browser.bindingCapsule": "Browser tab",
+  "browser.boundBadgeOne": "Bound to browser tab: {title}",
+  "browser.boundBadgeMany": "Bound to {count} browser tabs",
+  "browser.bindingUntitledTab": "Untitled tab",
   "browser.responsive.enter": "Free-size viewport",
   "browser.responsive.exit": "Exit free-size viewport",
   "browser.responsive.viewport": "Free-size browser viewport",
@@ -2526,6 +2530,22 @@ const enUS: Record<string, string> = {
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
     "Certificate setting saved. Restart the app to take effect.",
   "settings.browser.data.section": "Browser data",
+  // Two-module titles for the Browser Use settings page (user decision 2026-12-09:
+  // one page, two titled modules; the panel settings were a settings-nav-item panel, now removed).
+  "settings.browser.module.aiControl": "AI browser control (Browser Use)",
+  "settings.browser.module.aiControlDescription":
+    "Let the AI visit and operate web pages in the embedded browser; Chrome login import and browser data cleanup also live here.",
+  "settings.browserPanel.section": "Browser panel",
+  "settings.browserPanel.sectionDescription":
+    "The browser panel you open from the left sidebar (for your own browsing); configure its default behavior.",
+  "settings.browserPanel.homepage": "Homepage",
+  "settings.browserPanel.homepageHint":
+    "URL loaded by new tabs and on first open; leave empty for a blank page. Saved per workspace.",
+  "settings.browserPanel.homepagePlaceholder": "https://… (empty = blank page)",
+  "settings.browserPanel.save": "Save",
+  "settings.browserPanel.savedUrl": "Saved: new tabs will load this address",
+  "settings.browserPanel.savedBlank": "Saved: new tabs will open a blank page",
+  "settings.browserPanel.saveFailed": "Save failed: {message}",
   "settings.browser.desktopOnly":
     "Browser data can only be managed in the Don’t-think desktop app.",
   "settings.browser.import.title": "Import Chrome sign-in state",

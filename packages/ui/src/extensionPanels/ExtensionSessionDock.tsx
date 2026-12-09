@@ -38,7 +38,10 @@ function useAllExtensionSwitchPanels(): ExtensionSwitchPanel[] {
   return useMemo(
     () =>
       plugins.flatMap((plugin) =>
-        plugin.source === "extension" && plugin.enabled && plugin.ui
+        // P9 通路（spec 决策 9）：随包内置 UI 面板插件（web-browser，U3-19）与 extension 同权挂载。
+        (plugin.source === "extension" || plugin.source === "official") &&
+        plugin.enabled &&
+        plugin.ui
           ? plugin.ui.panels
               .filter((panel) => isExtensionPanelMountPointId(panel.location))
               .map((panel) => ({

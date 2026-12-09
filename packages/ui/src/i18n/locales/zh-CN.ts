@@ -789,6 +789,10 @@ const zhCN: Record<string, string> = {
   "browser.unbindSession": "解除绑定",
   "browser.boundTo": "已绑定：{title}",
   "browser.bindSessionUntitled": "未命名会话",
+  "browser.bindingCapsule": "浏览器页签",
+  "browser.boundBadgeOne": "已绑定浏览器页签：{title}",
+  "browser.boundBadgeMany": "已绑定 {count} 个浏览器页签",
+  "browser.bindingUntitledTab": "未命名页签",
   "browser.responsive.enter": "自由尺寸",
   "browser.responsive.exit": "退出自由尺寸",
   "browser.responsive.viewport": "自由尺寸浏览器视口",
@@ -2374,6 +2378,22 @@ const zhCN: Record<string, string> = {
   "settings.embeddedBrowserAllowInsecureCertificatesSavedHint":
     "证书校验设置已保存，重启应用后生效",
   "settings.browser.data.section": "浏览器数据",
+  // 「浏览器控制」页双模块标题（用户拍板 2026-12-09：单页双模块、各自带标题区分谁是谁；
+  // 面板设置原为插件 settings-nav-item 页，已并入本页并删除清单声明）。
+  "settings.browser.module.aiControl": "AI 浏览器控制（Browser Use）",
+  "settings.browser.module.aiControlDescription":
+    "让 AI 通过内置浏览器访问和操作网页；Chrome 登录状态导入与浏览器数据清理也在这里。",
+  "settings.browserPanel.section": "浏览器面板",
+  "settings.browserPanel.sectionDescription":
+    "从左侧导航「浏览器」打开的浏览器面板（自己浏览网页用），配置其默认行为。",
+  "settings.browserPanel.homepage": "首页",
+  "settings.browserPanel.homepageHint":
+    "新开标签页与首次打开浏览器时加载的地址；留空表示打开空白页。保存对当前工作区生效。",
+  "settings.browserPanel.homepagePlaceholder": "https://…（留空 = 空白页）",
+  "settings.browserPanel.save": "保存",
+  "settings.browserPanel.savedUrl": "已保存：新开标签页将加载该地址",
+  "settings.browserPanel.savedBlank": "已保存：新开标签页为空白页",
+  "settings.browserPanel.saveFailed": "保存失败: {message}",
   "settings.browser.desktopOnly": "浏览器数据只能在 Don’t-think 桌面端管理。",
   "settings.browser.import.title": "导入 Chrome 登录状态",
   "settings.browser.import.description":

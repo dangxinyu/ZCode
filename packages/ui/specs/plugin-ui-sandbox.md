@@ -433,6 +433,40 @@
 >      仅弹窗打开时挂）——服务端检索标题+会话正文，命中行带 snippet 次行展示；无关键
 >      字回落 sessions index 全量列表（running 置顶+updatedAt 降序，草稿已过滤——即
 >      侧栏任务列表同源数据）。空白页签可绑定（去掉绑定按钮 surfaceUrl 门控）。
+>      17d.（同日）绑定回流（会话侧反查）：被绑定的会话在自己身上拿标志——侧栏分组行
+>      （task-row）右侧元信息区加 Link2 纯展示标志（与 cron/off-peak 标志同型，title 提示
+>      绑定页签；不接受点击）；会话区状态胶囊行（SessionPane statusContent，与 composer
+>      strip 同排）加 BrowserBindingCapsule 气泡（testid browser-binding-capsule，视觉对齐
+>      StatusCapsule 触发器但非 Popover），单击 openBrowserSurfacePanel 打开浏览器浮层并
+>      激活最近绑定页签。数据链：selectSessionBoundTabs（绑定 store 反查，按 boundAt 倒序）
+>      ∩ surface store 存活页签 = useSessionBrowserBindings 共享 hook——重启后绑定条目
+>      落盘但页签集合重置，靠交集过滤幽灵入口。坑：反向查询选择器每次构造新数组，直接喂
+>      zustand selector 会因 getSnapshot 引用不稳触发 useSyncExternalStore 无限重渲染
+>      （Maximum update depth exceeded，实测炸掉 workspace-chat 子树）——模块级缓存按
+>      byWorkspace 引用换代收敛，勿改回裸数组选择器/useShallow（元素为新对象字面量时
+>      shallow 依旧判不等）。另一坑：插件 chrome 命令（commandRequest）必须钉死派发时刻
+>      的激活页签（commandDispatch {tabId, request}），否则关掉弹窗来源页签后，幸存页签
+>      会消费到陈旧命令串味导航。
+>      17e.（同日）web-browser 插件内置化（用户拍板：保留插件基座、整体挪进主仓库随包
+>      自带）：源码迁入 apps/zcode-cli/packages/web-browser-plugin/（.zcode-plugin 布局），
+>      注册 OFFICIAL_PLUGIN_DEFINITIONS（defaultEnabled，listing）+ shared
+>      DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS 同步名单 + bootstrap seed 顶层白名单与桌面
+>      打包白名单补 "ui"；P9 同源边界按决策 9 预留通路对 official 开放 UI 面板挂载
+>      （useExtensionPanels / 四个 overlay·dock·dialog 盯守 / openBrowserSurfacePanel /
+>      bootstrap resolvePanelRuntimePlugin 七处 gate，settings 扩展分区除外——官方插件
+>      仍在官方分区管理）。旧 extensions 安装副本与 enabledPlugins["web-browser@extension"]
+>      一并移除（插件 id 变为 web-browser@zcode-plugins-official；plugin-data 首页设置
+>      为旧 id 数据，需在设置页重设一次）。
+>      17f.（同日）浏览器设置转宿主原生（用户两轮拍板收敛）：① 先试过独立设置分区
+>      「浏览器」与 Browser Use 的「浏览器控制」并列——侧栏出现两个浏览器入口分不清，
+>      弃；② 定稿为单页双模块：「浏览器控制」分区页内，AI 模块（原 BrowserSettingsSection）
+>      加标题「AI 浏览器控制（Browser Use）」+ 一句话说明，新增 BrowserPanelSettingsSection
+>      模块（标题「浏览器面板」，说明指向左侧导航「浏览器」打开的面板——方向写反被用户
+>      纠正过一次），首页设置仍读写官方插件 plugin-data key=homepage（工作区级），保存后
+>      setBrowserSurfaceHomepage 镜像进 surface store 即刻生效；③ 插件清单删 browser-settings
+>      settings-nav-item 面板、删 ui/settings.html，底部插件设置区入口随重启 reseed 消失
+>      （运行中的旧插件列表要等下一次 dev client 启动）。设置导航/分区 id 不新增
+>      （browserPanel 试过已回退）。
 
 ## 背景与问题
 
