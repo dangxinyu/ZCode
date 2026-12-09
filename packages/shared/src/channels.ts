@@ -348,6 +348,30 @@ export const PlatformChannels = {
   BrowserViewAttachGuest: "zcode:browser-view-attach-guest",
   /** Renderer → Main：重建 `<webview>` 前主动断开旧 guest 的 CDP。 */
   BrowserViewDetachGuest: "zcode:browser-view-detach-guest",
+  /**
+   * Renderer → Main：浏览器承载区停靠式 DevTools 开关/边界同步（U3-19）。
+   * webview guest 的 DevTools 只支持独立窗口（Electron #5094），main 经
+   * setDevToolsWebContents 把前端装进自建 WebContentsView 停靠到发送方窗口。
+   */
+  BrowserDevtoolsDock: "zcode:browser-devtools-dock",
+  /**
+   * Renderer → Main：用户脚本「从 URL 导入」的正文代取（U3-19）。
+   * 渲染器 fetch 受 CSP/CORS 限制（宿主页面 + OSS 跨域实测被拦），由 main 代取；
+   * 仅 http/https，8MB 上限，30s 超时。
+   */
+  UserscriptFetchUrl: "zcode:userscript-fetch-url",
+  /**
+   * Main → Renderer：插件浏览器（kind:"browser"，browserKey 以 browser-plugin: 前缀登记）
+   * guest 内的 target=_blank / window.open 请求（U3-19）。这些请求必须落回插件浏览器浮层
+   * 开新页签——不能走 OpenBrowserUrl（内置浏览器侧栏）：浮层盖住主界面时侧栏后台挂载
+   * 不可见，表现为「点击没反应」且 guest 在后台堆积（tab-limit 反复关旧页）。
+   */
+  PluginBrowserOpenUrl: "zcode:plugin-browser-open-url",
+  /**
+   * Renderer → Main：读本机默认 Chrome Profile 的收藏（U3-19 书签栏同步导入）。
+   * 只读 Chrome 自己的 Bookmarks JSON（书签栏 + 其他书签），不碰 Cookie/凭据。
+   */
+  PluginBrowserChromeBookmarks: "zcode:plugin-browser-chrome-bookmarks",
   /** Renderer → Main：用户显式关闭 Browser tab。 */
   BrowserViewCloseTabFromRenderer: "zcode:browser-view-close-tab-from-renderer",
   /** Renderer → Main：上报 Browser tab residency/display facts。 */
@@ -984,6 +1008,28 @@ export interface PlatformChannelMap {
   [PlatformChannels.BrowserViewDetachGuest]: {
     request: { key: string; webContentsId: number };
     response: boolean;
+  };
+  // 停靠式 DevTools（U3-19）：docked=false 撤下原生视图（容器与前端保留，重开零延迟）；
+  // bounds 为发送方窗口内容区 DIP（renderer getBoundingClientRect 与 contentView 同坐标系）。
+  [PlatformChannels.BrowserDevtoolsDock]: {
+    request: {
+      webContentsId: number;
+      docked: boolean;
+      bounds: { x: number; y: number; width: number; height: number } | null;
+    };
+    response: void;
+  };
+  [PlatformChannels.UserscriptFetchUrl]: {
+    request: { url: string };
+    response: { ok: boolean; status?: number; text?: string; error?: string };
+  };
+  [PlatformChannels.PluginBrowserOpenUrl]: {
+    request: { url: string };
+    response: void;
+  };
+  [PlatformChannels.PluginBrowserChromeBookmarks]: {
+    request: Record<string, never>;
+    response: import("./platform.js").PluginBrowserChromeBookmarksResult;
   };
   [PlatformChannels.BrowserViewCloseTabFromRenderer]: {
     request: BrowserViewCloseTabRequest;

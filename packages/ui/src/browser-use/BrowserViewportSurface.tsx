@@ -24,6 +24,7 @@ import {
 
 export function BrowserViewportSurface({
   browserRegionRef,
+  bootstrapSrc,
   browserState,
   desktopZoomFactor,
   isResidencyRestore,
@@ -44,6 +45,12 @@ export function BrowserViewportSurface({
   viewportZoom,
 }: {
   browserRegionRef: RefObject<HTMLDivElement | null>;
+  /**
+   * guest 首挂 src 覆盖（U3-19 插件浏览器）：存在排队首航 URL 时直接用它作 src——
+   * 否则 src=about:blank 会占据会话历史第 0 条，首次真实导航后按后退必落空白页。
+   * 仅非 residency-restore 路径传入；restore 路径的 bootstrap/撤销机制独立运作。
+   */
+  bootstrapSrc?: string;
   browserState: BrowserState;
   desktopZoomFactor: number;
   isResidencyRestore: boolean;
@@ -147,7 +154,13 @@ export function BrowserViewportSurface({
             key={`webview:${webviewGeneration}`}
             ref={handleWebviewRef}
             allowpopups={"" as unknown as boolean}
-            src={isResidencyRestore ? BROWSER_VIEW_RESTORE_BOOTSTRAP_URL : DEFAULT_BROWSER_URL}
+            src={
+              !isResidencyRestore && bootstrapSrc
+                ? bootstrapSrc
+                : isResidencyRestore
+                  ? BROWSER_VIEW_RESTORE_BOOTSTRAP_URL
+                  : DEFAULT_BROWSER_URL
+            }
             partition="persist:zcode-embedded-browser"
             nodeintegrationinsubframes="true"
             data-browser-compositor-scale={isResponsiveMode ? desktopZoomFactor : undefined}

@@ -26,6 +26,10 @@ export const EXTENSION_PANEL_MOUNT_POINT_IDS = [
   "session-right-rail",
   // 顶部 Dock：当前会话可用插件的开关（ExtensionSessionDock），面板投影不直接挂在此槽位。
   "top-bar-strip",
+  // 会话右键菜单槽位：任务列表项右键 / 头部「更多」菜单里的插件条目（含二级子菜单）。
+  // 菜单本身不挂沙箱 iframe——条目内容由插件经 plugin-data 存储的菜单文档驱动（见
+  // pluginPanelSessionMenuDocSchema），点击「打开面板」类条目才以全页浮层挂载面板容器。
+  "session-context-menu",
   // 新建任务页专属（与 composer-strip 独立——不同位置可以是不同功能，用户拍板）：
   // 问候语下方与「编排任务」标识同排的胶囊；输入框下方与快捷入口同排的芯片。
   "draft-capsule",
@@ -40,8 +44,8 @@ export interface ExtensionPanelMountPoint {
   id: ExtensionPanelMountPointId;
   /** 承载端：desktop=桌面 app；web-mobile=Web / 手机 Web。 */
   surfaces: readonly ("desktop" | "web-mobile")[];
-  /** 容器形态：tab=Side Pane 标签；detail=设置详情卡；page=主导航全页面板；strip=条带；action=图标动作按钮（点击开插件页）；rail=留白常驻挂件轨。 */
-  lifecycle: "tab" | "detail" | "page" | "strip" | "action" | "rail" | "floating";
+  /** 容器形态：tab=Side Pane 标签；detail=设置详情卡；page=主导航全页面板；strip=条带；action=图标动作按钮（点击开插件页）；rail=留白常驻挂件轨；menu=菜单条目（点击执行动作，不在槽位挂 iframe）。 */
+  lifecycle: "tab" | "detail" | "page" | "strip" | "action" | "rail" | "floating" | "menu";
 }
 
 export const EXTENSION_PANEL_MOUNT_POINTS: readonly ExtensionPanelMountPoint[] = [
@@ -75,6 +79,7 @@ export const EXTENSION_PANEL_MOUNT_POINTS: readonly ExtensionPanelMountPoint[] =
   { id: "sidebar-bottom-action", surfaces: ["desktop"], lifecycle: "action" },
   { id: "session-left-rail", surfaces: ["desktop"], lifecycle: "rail" },
   { id: "session-right-rail", surfaces: ["desktop"], lifecycle: "rail" },
+  { id: "session-context-menu", surfaces: ["desktop", "web-mobile"], lifecycle: "menu" },
   { id: "top-bar-strip", surfaces: ["desktop"], lifecycle: "strip" },
   { id: "draft-capsule", surfaces: ["desktop", "web-mobile"], lifecycle: "strip" },
   { id: "draft-shortcut", surfaces: ["desktop", "web-mobile"], lifecycle: "strip" },
@@ -94,6 +99,8 @@ export const EXTENSION_UI_PERMISSIONS = [
   "open-external",
   "panel-control",
   "workspace-context",
+  // 浏览器面板（kind:"browser"）的网页承载区指令面：navigate/back/forward/reload/stop。
+  "browser-control",
 ] as const;
 export type ExtensionUiPermission = (typeof EXTENSION_UI_PERMISSIONS)[number];
 
@@ -173,6 +180,25 @@ export function isExtensionPanelLayout(value: string): value is ExtensionPanelLa
 }
 
 /**
+ * 面板类型词表（spec U3-19 kind 字段）：
+ * - `general`（缺省）：普通沙箱面板，iframe 自足渲染；
+ * - `browser`：浏览器面板——插件面板只提供 chrome（地址栏 / 按钮等 UI），网页像素由宿主
+ *   网页承载区（renderer `<webview>`）渲染，插件经 `browser-control` 桥方法驱动导航。
+ *   存在理由：面板 iframe CSP `frame-src 'none'` 永远嵌不了外部网页，浏览器类面板必须
+ *   由宿主出承载区、插件出界面（宿主承接 / 插件主导的分工）。
+ */
+export const EXTENSION_PANEL_KINDS = ["general", "browser"] as const;
+export type ExtensionPanelKind = (typeof EXTENSION_PANEL_KINDS)[number];
+export function isExtensionPanelKind(value: string): value is ExtensionPanelKind {
+  return (EXTENSION_PANEL_KINDS as readonly string[]).includes(value);
+}
+/** kind:"browser" 仅适用于点击开全页面板的槽位（其余槽位没有网页承载区，声明即拒载）。 */
+export const EXTENSION_PANEL_BROWSER_KIND_MOUNT_POINTS = [
+  "sidebar-item",
+  "header-action",
+] as const satisfies readonly ExtensionPanelMountPointId[];
+
+/**
  * 悬浮窗外观词表（spec 第 21 条 appearance 字段）：
  * - `window`（缺省）：宿主画标题栏 / 边框，可拖动可拉伸，自动出现一个；
  * - `bare`：无边框，实例由插件通过桥创建 / 关闭 / 移动。
@@ -186,6 +212,61 @@ export const EXTENSION_PANEL_APPEARANCE_MOUNT_POINTS = [
 export function isExtensionPanelAppearance(value: string): value is ExtensionPanelAppearance {
   return (EXTENSION_PANEL_APPEARANCES as readonly string[]).includes(value);
 }
+
+// ── session-context-menu 槽位：菜单文档（plugin-data 存储契约）──
+// 插件把菜单条目写进自己的 plugin-data，宿主按 key 读取后渲染子菜单（槽位本身不挂 iframe）：
+// - 会话条目：key = `${panelId}:${taskId}`，只在该会话的菜单出现；
+// - 全局条目：key = `${panelId}`，对所有会话生效（渲染在会话条目之前）。
+// 读取失败 / 校验不过按「无条目」处理：菜单仍渲染宿主兜底的「打开面板」条目，坏数据不打断原生菜单。
+
+/** 会话条目 key 的拼接约定（宿主与插件双端共同引用，禁止各自手拼漂移）。 */
+export function extensionSessionMenuDataKey(panelId: string, taskId: string): string {
+  return `${panelId}:${taskId}`;
+}
+
+/** 菜单条目单层最大数量（每层独立计数；总量另设上限防深树刷屏）。 */
+export const EXTENSION_SESSION_MENU_MAX_ITEMS_PER_LEVEL = 32;
+/** 菜单文档全树条目总量上限。 */
+export const EXTENSION_SESSION_MENU_MAX_ITEMS_TOTAL = 64;
+/** 子菜单嵌套层级上限（含根层；「层级不限」在 UI 上仍要有个防环/防炸的硬界）。 */
+export const EXTENSION_SESSION_MENU_MAX_DEPTH = 5;
+export const EXTENSION_SESSION_MENU_LABEL_MAX = 120;
+export const EXTENSION_SESSION_MENU_URL_MAX = 2048;
+export const EXTENSION_SESSION_MENU_ITEM_ID_MAX = 128;
+
+/** 子菜单条目：url 存在 = 链接（宿主用默认浏览器打开）；children 非空 = 分组（递归子菜单）。 */
+export const pluginPanelSessionMenuItemSchema: z.ZodType<PluginPanelSessionMenuItem> = z.lazy(
+  () =>
+    z
+      .object({
+        id: z.string().min(1).max(EXTENSION_SESSION_MENU_ITEM_ID_MAX),
+        label: z.string().min(1).max(EXTENSION_SESSION_MENU_LABEL_MAX),
+        url: z.string().min(1).max(EXTENSION_SESSION_MENU_URL_MAX).optional(),
+        children: z.array(pluginPanelSessionMenuItemSchema).optional(),
+      })
+      .strict(),
+);
+
+export interface PluginPanelSessionMenuItem {
+  id: string;
+  label: string;
+  url?: string;
+  children?: PluginPanelSessionMenuItem[];
+}
+
+export const pluginPanelSessionMenuDocSchema = z
+  .object({
+    version: z.literal(1),
+    items: z.array(pluginPanelSessionMenuItemSchema).max(EXTENSION_SESSION_MENU_MAX_ITEMS_PER_LEVEL),
+  })
+  .strict();
+export type PluginPanelSessionMenuDoc = z.infer<typeof pluginPanelSessionMenuDocSchema>;
+
+/** menuEmptyLabel 字段仅适用于会话右键菜单槽位（其他槽位没有「菜单兜底条目」语义，声明即拒载）。 */
+export const EXTENSION_PANEL_MENU_LABEL_MOUNT_POINTS = [
+  "session-context-menu",
+] as const satisfies readonly ExtensionPanelMountPointId[];
+
 
 function unusedIsExtensionPanelLayout(value: string): value is ExtensionPanelLayout {
   return (EXTENSION_PANEL_LAYOUTS as readonly string[]).includes(value);
@@ -204,6 +285,16 @@ export const PLUGIN_PANEL_METHODS = {
   floatingMove: "host/floating-move",
   floatingResize: "host/floating-resize",
   floatingFocus: "host/floating-focus",
+  // 浏览器面板（kind:"browser"）的网页承载区指令面：宿主持有 `<webview>`，插件 chrome 经
+  // 这组方法驱动导航；状态经 browser-state-changed 事件回推（U3-19）。
+  browserNavigate: "host/browser-navigate",
+  browserBack: "host/browser-back",
+  browserForward: "host/browser-forward",
+  browserReload: "host/browser-reload",
+  browserStop: "host/browser-stop",
+  // 承载区右键菜单扩展点（U3-19）：浏览器面板把自定义菜单项注入宿主右键菜单
+  // （宿主内置「调试工具」项在前），点击经 browser-menu-action 事件回传面板。
+  browserMenuRegister: "host/browser-menu-register",
 } as const;
 export type PluginPanelMethod = (typeof PLUGIN_PANEL_METHODS)[keyof typeof PLUGIN_PANEL_METHODS];
 
@@ -221,12 +312,22 @@ export const PLUGIN_PANEL_METHOD_PERMISSIONS: Record<PluginPanelMethod, Extensio
   "host/floating-resize": "panel-control",
   "host/floating-focus": "panel-control",
   "host/open-external": "open-external",
+  "host/browser-navigate": "browser-control",
+  "host/browser-back": "browser-control",
+  "host/browser-forward": "browser-control",
+  "host/browser-reload": "browser-control",
+  "host/browser-stop": "browser-control",
+  "host/browser-menu-register": "browser-control",
 };
 
 export const PLUGIN_PANEL_BRIDGE_EVENTS = [
   "theme-changed",
   "locale-changed",
   "capabilities-changed",
+  // 浏览器面板：网页承载区 chrome 状态推送（url/title/loading/前进后退可用性）。
+  "browser-state-changed",
+  // 浏览器面板：用户点击了插件注册的承载区右键菜单项，宿主回传 item id。
+  "browser-menu-action",
 ] as const;
 export type PluginPanelBridgeEvent = (typeof PLUGIN_PANEL_BRIDGE_EVENTS)[number];
 
@@ -315,6 +416,68 @@ export const pluginPanelOpenExternalParamsSchema = z.object({ url: z.string().mi
 export const pluginPanelResizePanelParamsSchema = z
   .object({ width: z.number().int().positive() })
   .strict();
+
+/** host/browser-navigate 参数：仅 http/https（宿主侧再校验，与 open-external 同界）。 */
+export const pluginPanelBrowserNavigateParamsSchema = z
+  .object({ url: z.string().min(1) })
+  .strict();
+export type PluginPanelBrowserNavigateParams = z.infer<
+  typeof pluginPanelBrowserNavigateParamsSchema
+>;
+
+/**
+ * browser-state-changed 事件载荷：网页承载区的 chrome 状态，宿主随 webview 状态变化
+ * 整帧推送给浏览器面板（面板据此渲染地址栏文本、按钮可用态、加载指示）。
+ */
+export const pluginPanelBrowserStateSchema = z
+  .object({
+    url: z.string(),
+    title: z.string(),
+    isLoading: z.boolean(),
+    canGoBack: z.boolean(),
+    canGoForward: z.boolean(),
+  })
+  .strict();
+export type PluginPanelBrowserState = z.infer<typeof pluginPanelBrowserStateSchema>;
+
+/**
+ * host/browser-menu-register 的菜单项（U3-19）：插件注入承载区右键菜单的最小形态。
+ * 只有 id + label，不给 icon/子菜单/分隔符——扩展点先立住，够用再加。
+ */
+export const pluginPanelBrowserMenuItemSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    label: z.string().min(1).max(40),
+  })
+  .strict();
+export type PluginPanelBrowserMenuItem = z.infer<typeof pluginPanelBrowserMenuItemSchema>;
+
+/** host/browser-menu-register 参数：整体替换式注册（重复调用覆盖上一次的全部条目）。 */
+export const pluginPanelBrowserMenuRegisterParamsSchema = z
+  .object({ items: z.array(pluginPanelBrowserMenuItemSchema).max(6) })
+  .strict();
+export type PluginPanelBrowserMenuRegisterParams = z.infer<
+  typeof pluginPanelBrowserMenuRegisterParamsSchema
+>;
+
+/** browser-menu-action 事件载荷：用户点击了插件注册的菜单项，宿主回传 item id。 */
+export const pluginPanelBrowserMenuActionSchema = z.object({ id: z.string().min(1) }).strict();
+export type PluginPanelBrowserMenuAction = z.infer<typeof pluginPanelBrowserMenuActionSchema>;
+
+/** 宿主复合浮层 → 网页承载区的指令形态（容器经 onBrowserCommand 转发，宿主内部用）。 */
+export const PLUGIN_PANEL_BROWSER_COMMAND_KINDS = [
+  "navigate",
+  "back",
+  "forward",
+  "reload",
+  "stop",
+] as const;
+export type PluginPanelBrowserCommandKind = (typeof PLUGIN_PANEL_BROWSER_COMMAND_KINDS)[number];
+export interface PluginPanelBrowserCommand {
+  kind: PluginPanelBrowserCommandKind;
+  /** kind:"navigate" 时的目标地址（宿主侧再校验 http/https）。 */
+  url?: string;
+}
 
 /** 无边框悬浮实例 id：插件自定义或宿主生成的形态约束。 */
 export const PLUGIN_PANEL_FLOATING_INSTANCE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;

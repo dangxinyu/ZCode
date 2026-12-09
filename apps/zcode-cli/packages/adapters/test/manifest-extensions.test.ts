@@ -466,3 +466,39 @@ test("区块 3：ui.logo 插件 logo——根内图片路径透传；越界 / �
     1,
   );
 });
+
+test("区块 3：session-context-menu 槽位合法；menuEmptyLabel 仅该槽位可声明，其他槽位声明即拒载该条目", () => {
+  const parsed = parsePluginExtensionDeclarations({
+    manifest: {
+      ui: {
+        panels: [
+          {
+            id: "menu",
+            title: "关联地址",
+            entry: "ui/manager.html",
+            location: "session-context-menu",
+            menuEmptyLabel: "新增",
+            menuEmptyLabelI18n: { "en-US": "Add" },
+          },
+          { id: "mgr", title: "管理", entry: "ui/manager.html", location: "settings-section" },
+          { id: "bad-slot", title: "X", entry: "x.html", location: "side-pane", menuEmptyLabel: "新增" },
+        ],
+      },
+    },
+    rootPath: "/plugins/demo",
+  });
+  assert.deepEqual(
+    parsed.ui?.panels.map((panel) => panel.id),
+    ["menu", "mgr"],
+  );
+  const menuPanel = parsed.ui?.panels[0];
+  assert.equal(menuPanel?.location, "session-context-menu");
+  assert.equal(
+    menuPanel && "menuEmptyLabel" in menuPanel ? menuPanel.menuEmptyLabel : undefined,
+    "新增",
+  );
+  assert.equal(
+    parsed.diagnostics.filter((diagnostic) => diagnostic.code === "plugin_ui_panel_declaration_invalid").length,
+    1,
+  );
+});

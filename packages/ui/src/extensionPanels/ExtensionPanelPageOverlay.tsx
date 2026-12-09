@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { XIcon } from "lucide-react";
 import type { IPluginManagementService } from "@zcode/services";
 import { Button } from "@/components/ui/button.js";
-import { cn } from "@/components/lib/utils.js";
 import { useWorkspaceServicesResolution } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
@@ -22,15 +21,9 @@ const log = logger;
 export function ExtensionPanelPageOverlay({
   workspacePath,
   workspaceIdentity,
-  reservesHelpButton = false,
 }: {
   workspacePath?: string;
   workspaceIdentity?: string;
-  /**
-   * 设置页把「帮助」按钮绝对定位在内容区右上角（z-50，40×40，距右 10px）并盖在本浮层
-   * （z-30）之上；开启后标题栏右侧让出该区域，关闭按钮排在帮助按钮左边，两者都可点。
-   */
-  reservesHelpButton?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const active = useExtensionPanelPageStore((state) => state.active);
@@ -62,42 +55,23 @@ export function ExtensionPanelPageOverlay({
     }
   }, [active, close, plugins]);
 
-  if (!active || !workspacePath) return null;
+  if (!active || !workspacePath || active.kind === "browser") return null;
   const pluginService: IPluginManagementService =
     targetServiceResolution.services.pluginManagementService;
   return (
     <div
-      className="absolute inset-0 z-30 flex min-h-0 flex-col bg-background"
+      // 修复依据：设置页（Mac 窄窗口 max-lg）顶部有 64px 的 [app-region:drag] 窗口拖拽条，
+      // Electron 的拖拽区不会被上层的普通元素抵消（只有 no-drag 能开洞），浮层标题栏的
+      // 关闭按钮会整个落在拖拽条里被吞掉点击。与 DialogContent 同款：浮层整体 no-drag。
+      className="absolute inset-0 z-30 flex min-h-0 flex-col bg-background [app-region:no-drag]"
       data-testid="extension-panel-page"
     >
-      <div
-        className={cn(
-          "flex h-10 shrink-0 items-center gap-2 border-b border-border px-3",
-          reservesHelpButton && "pr-14",
-        )}
-      >
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
         <ExtensionPanelGlyph icon={active.icon} className="size-4 text-foreground-subtle" />
         <span className="min-w-0 truncate text-ui-base font-medium text-foreground">
           {active.title}
         </span>
         <span className="text-ui-caption text-foreground-subtle">{active.pluginName}</span>
-        <div className="ml-auto">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={intl.formatMessage({ id: "extensionPanels.closePage" })}
-            data-testid="extension-panel-page-close"
-            onClick={() => {
-              log.info(
-                `[extension-panel] close page plugin=${active.pluginName} panel=${active.panelId}`,
-              );
-              close();
-            }}
-          >
-            <XIcon className="size-4" aria-hidden="true" />
-          </Button>
-        </div>
       </div>
       <div className="min-h-0 flex-1">
         <ExtensionPanelContainer
@@ -111,9 +85,30 @@ export function ExtensionPanelPageOverlay({
           workspacePath={workspacePath}
           workspaceIdentity={workspaceIdentity}
           pluginService={pluginService}
+          invocationContext={active.invocationContext}
           onClose={close}
         />
       </div>
+      {/* 关闭按钮不放在顶条：设置页顶部两行（拖拽避让条 + 面包屑行）都是窗口拖拽区，
+          顶条里的按钮点击会被吞（用户实测 Dev 版依旧点不动，根因未彻查明）。
+          按用户拍板改挂在内容区右上角（标题行下方 48px 起）——那里没有任何拖拽区。
+          会盖住插件文档右上角一小块，插件布局需避开该角。 */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={intl.formatMessage({ id: "extensionPanels.closePage" })}
+        data-testid="extension-panel-page-close"
+        className="absolute top-12 right-3 z-10 hover:bg-surface-hover [app-region:no-drag]"
+        onClick={() => {
+          log.info(
+            `[extension-panel] close page plugin=${active.pluginName} panel=${active.panelId}`,
+          );
+          close();
+        }}
+      >
+        <XIcon className="size-4" aria-hidden="true" />
+      </Button>
     </div>
   );
 }

@@ -88,6 +88,11 @@ export function createDesktopPlatform(options: {
     onCloseActiveContextRequest: (handler) =>
       window.zcode.onCloseActiveContextRequest?.(handler) ?? (() => {}),
     onOpenBrowserUrl: (handler) => window.zcode.onOpenBrowserUrl?.(handler) ?? (() => {}),
+    onPluginBrowserOpenUrl: (handler) =>
+      window.zcode.onPluginBrowserOpenUrl?.(handler) ?? (() => {}),
+    getPluginBrowserChromeBookmarks: () =>
+      window.zcode.getPluginBrowserChromeBookmarks?.() ??
+      Promise.resolve({ ok: false, error: "unsupported_platform" }),
     onBrowserViewScreenshotSurfacePrepare: (handler) =>
       window.zcode.onBrowserViewScreenshotSurfacePrepare?.(handler) ?? (() => {}),
     onBrowserViewScreenshotSurfaceRelease: (handler) =>

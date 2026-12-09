@@ -335,6 +335,16 @@ contextBridge.exposeInMainWorld("zcode", {
     ipcRenderer.on(PlatformChannels.OpenBrowserUrl, handler);
     return () => ipcRenderer.removeListener(PlatformChannels.OpenBrowserUrl, handler);
   },
+  /** 注册插件浏览器 guest 的 popup 请求（U3-19：落回插件浏览器浮层开新页签），返回 disposer */
+  onPluginBrowserOpenUrl: (callback: (request: { url: string }) => void): (() => void) => {
+    const handler = (_event: unknown, request: { url: string }) => callback(request);
+    ipcRenderer.on(PlatformChannels.PluginBrowserOpenUrl, handler);
+    return () => ipcRenderer.removeListener(PlatformChannels.PluginBrowserOpenUrl, handler);
+  },
+  /** 读取本机默认 Chrome Profile 的收藏（U3-19 书签栏同步导入；只读 Bookmarks JSON）。 */
+  getPluginBrowserChromeBookmarks: (): Promise<
+    import("@zcode/shared").PluginBrowserChromeBookmarksResult
+  > => ipcRenderer.invoke(PlatformChannels.PluginBrowserChromeBookmarks),
   /** 注册 agent 首次 browser 命令建好受控 view 的回调（自动开 browser-use tab），返回 disposer */
   onBrowserViewReady: (
     callback: (payload: {
@@ -659,6 +669,19 @@ contextBridge.exposeInMainWorld("zcode", {
   /** React 卸载旧 `<webview>` 前同步等待 main 断开 native CDP session。 */
   browserViewDetachGuest: (payload: { key: string; webContentsId: number }): Promise<boolean> =>
     ipcRenderer.invoke(PlatformChannels.BrowserViewDetachGuest, payload),
+  // 停靠式 DevTools（U3-19）：开关 + 边界同步，main 用 setDevToolsWebContents 装进自建 view。
+  browserDevtoolsDock: (payload: {
+    webContentsId: number;
+    docked: boolean;
+    bounds: { x: number; y: number; width: number; height: number } | null;
+  }): Promise<void> => ipcRenderer.invoke(PlatformChannels.BrowserDevtoolsDock, payload),
+  // 用户脚本「从 URL 导入」正文代取（U3-19）：渲染器 fetch 受 CSP/CORS 限制，main 代取。
+  userscriptFetchUrl: (payload: { url: string }): Promise<{
+    ok: boolean;
+    status?: number;
+    text?: string;
+    error?: string;
+  }> => ipcRenderer.invoke(PlatformChannels.UserscriptFetchUrl, payload),
   browserViewCloseTab: (payload: BrowserViewCloseTabRequest): Promise<void> =>
     ipcRenderer.invoke(PlatformChannels.BrowserViewCloseTabFromRenderer, payload),
   browserViewReportResidency: (payload: BrowserViewResidencyReportPayload): Promise<void> =>

@@ -1,5 +1,5 @@
 /* eslint-disable max-lines -- 桌面窗口 chrome、webview 安全策略和 popup 路由共享同一 BrowserWindow 生命周期上下文。 */
-import { app, BrowserWindow, Menu, nativeImage, nativeTheme, screen, shell } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, nativeTheme, net, screen, shell } from "electron";
 import { join } from "node:path";
 import type {
   ContextMenuParams,
@@ -341,6 +341,27 @@ function shouldOpenEmbeddedBrowserRequestExternally(input: {
   );
 }
 
+/**
+ * 解析插件浏览器 popup 的跳板重定向（U3-19）：Bing /ck/a、部分搜索/统计跳转在新 guest
+ * 里直接加载会因缺 Referer 被服务端落回首页/拒绝——main 带原 referrer 先跟随 30x 拿到
+ * 真实目标再推送浮层开页签。失败降级为原 URL（等同旧行为，不更糟）。
+ */
+async function resolvePluginBrowserPopupTarget(url: string, referrer: string): Promise<string> {
+  try {
+    const response = await net.fetch(url, {
+      redirect: "follow",
+      ...(referrer ? { headers: { Referer: referrer } } : {}),
+      signal: AbortSignal.timeout(8000),
+    });
+    // 只需要 res.url（重定向终点），立即弃流避免下载大文件正文。
+    void response.body?.cancel();
+    if (response.url && /^https?:/i.test(response.url)) return response.url;
+  } catch {
+    // 非关键路径：跳板解析失败按原 URL 开页签
+  }
+  return url;
+}
+
 function attachEmbeddedBrowserWindowOpenHandler(options: {
   hostWebContents: WebContents;
   guestWebContents: WebContents;
@@ -429,6 +450,16 @@ function attachEmbeddedBrowserWindowOpenHandler(options: {
     }
 
     const owner = options.resolveBrowserViewOwner?.(options.guestWebContents.id);
+    // 插件浏览器（kind:"browser"，browserKey 以 browser-plugin: 前缀登记，U3-19）guest 的
+    // popup 必须落回插件浏览器浮层开新页签——走 OpenBrowserUrl 会开内置浏览器侧栏，
+    // 浮层盖住主界面时侧栏只后台挂载不可见，表现为「点击没反应」（2026-12-08 用户反馈）。
+    // 跳板 URL 先经 main 跟随重定向解析（用户实测：/ck/a 直接开页签落回 Bing 首页）。
+    if (owner?.tabId.startsWith("browser-plugin:")) {
+      void resolvePluginBrowserPopupTarget(url, details.referrer?.url ?? "").then((targetUrl) => {
+        options.hostWebContents.send(PlatformChannels.PluginBrowserOpenUrl, { url: targetUrl });
+      });
+      return { action: "deny" };
+    }
     options.hostWebContents.send(PlatformChannels.OpenBrowserUrl, {
       disposition,
       url,

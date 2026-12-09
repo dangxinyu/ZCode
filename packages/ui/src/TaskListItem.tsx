@@ -26,6 +26,14 @@ import {
 } from "@/lib/taskListItemPresentation.js";
 import { getTaskListAttention, getTaskListRowActivity } from "@/v4/taskListRowActivity.js";
 import { TaskListItemContextMenu } from "@/TaskListItemContextMenu.js";
+import {
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from "@/components/ui/context-menu.js";
+import { ExtensionSessionContextMenuSection } from "@/extensionPanels/ExtensionSessionContextMenuSection.js";
 import { TaskInteractionBadge } from "@/TaskInteractionBadge.js";
 import { useTaskListItemContextActions } from "@/useTaskListItemContextActions.js";
 import { useFeedbackStore } from "@/feedback/feedbackStore.js";
@@ -1066,6 +1074,19 @@ export function TaskListItemContextMenuContent({
           title: taskTitle,
         });
       }}
+      extensionSessionMenuSlot={
+        <ExtensionSessionContextMenuSection
+          workspacePath={workspacePath}
+          workspaceIdentity={task.workspaceIdentity}
+          taskId={task.taskId}
+          taskTitle={taskTitle}
+          Item={ContextMenuItem}
+          Separator={ContextMenuSeparator}
+          Sub={ContextMenuSub}
+          SubTrigger={ContextMenuSubTrigger}
+          SubContent={ContextMenuSubContent}
+        />
+      }
     />
   );
 }

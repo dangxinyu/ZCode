@@ -359,6 +359,34 @@ export interface ChromeBrowserDataImportOptions {
   allowElevatedChromeDecryption?: boolean;
 }
 
+/**
+ * 插件浏览器书签节点（U3-19 书签栏，Chrome 语义）：URL 叶子 + 文件夹子树。
+ * 宿主 localStorage 与 main 的 Chrome Bookmarks 导入共用同一形状（无行为，纯数据）。
+ */
+export interface PluginBrowserBookmarkNode {
+  id: string;
+  kind: "url" | "folder";
+  title: string;
+  /** kind=url 必备；folder 不带。 */
+  url?: string;
+  /** 页面 favicon（收藏瞬间从承载区 metadata 抓取）；导入的书签可缺省，展示层有回退。 */
+  iconUrl?: string | null;
+  ts: number;
+  /** kind=folder 的子节点；一期深度不限制，数量在导入处封顶。 */
+  children?: PluginBrowserBookmarkNode[];
+}
+
+/** main 读本机 Chrome「书签栏 + 其他书签」的结果；树形状与 PluginBrowserBookmarkNode 一致。 */
+export interface PluginBrowserChromeBookmarksResult {
+  ok: boolean;
+  /** 失败码：profile 定位失败 / Bookmarks 文件缺失或损坏 / 平台不支持。 */
+  error?: "chrome_profile_not_found" | "bookmarks_unreadable" | "unsupported_platform";
+  /** Chrome「书签栏」层的节点（并入宿主书签栏平铺层）。 */
+  bar?: PluginBrowserBookmarkNode[];
+  /** Chrome「其他书签 + 同步书签」合并成的文件夹内容（宿主侧落同名文件夹）。 */
+  other?: PluginBrowserBookmarkNode[];
+}
+
 /** Chrome 浏览器数据导入只返回数量和状态；Cookie/LocalStorage 值和解密材料不得跨进程。 */
 export interface ChromeBrowserDataImportResult {
   success: boolean;
@@ -730,6 +758,10 @@ export interface IPlatformService {
 
   /** 注册内置浏览器 webview 请求打开新页面的回调，返回 disposer */
   onOpenBrowserUrl?(handler: (request: EmbeddedBrowserOpenUrlRequest) => void): () => void;
+  /** 注册插件浏览器 guest 的 popup 请求（U3-19：浮层开新页签），返回 disposer */
+  onPluginBrowserOpenUrl?(handler: (request: { url: string }) => void): () => void;
+  /** 读取本机默认 Chrome Profile 的收藏（U3-19 书签栏同步导入；非桌面端缺省）。 */
+  getPluginBrowserChromeBookmarks?(): Promise<PluginBrowserChromeBookmarksResult>;
   /** 注册 agent 首次 browser 命令建好受控 view 的回调（自动开 browser-use tab），返回 disposer */
   onBrowserViewReady?(
     handler: (payload: {
@@ -845,6 +877,29 @@ export interface IPlatformService {
 
   /** 重建 `<webview>` 前让 main 精确断开旧 guest 的 CDP；false 时不得销毁旧节点。 */
   browserViewDetachGuest?(payload: { key: string; webContentsId: number }): Promise<boolean>;
+
+  /**
+   * 浏览器承载区停靠式 DevTools（U3-19）：webview guest 的 DevTools 仅支持独立窗口
+   * （Electron #5094），main 经 setDevToolsWebContents 把前端装进自建 WebContentsView
+   * 停靠到发送方窗口。docked=false 撤下视图（容器与前端保留，重开零延迟）；
+   * bounds 为发送方窗口内容区 DIP（renderer getBoundingClientRect 同坐标系）。
+   */
+  browserDevtoolsDock?(payload: {
+    webContentsId: number;
+    docked: boolean;
+    bounds: { x: number; y: number; width: number; height: number } | null;
+  }): Promise<void>;
+
+  /**
+   * 用户脚本「从 URL 导入」正文代取（U3-19）：渲染器 fetch 受 CSP/CORS 限制，
+   * 由 main 代取（仅 http/https，8MB 上限，30s 超时）。非 2xx 回 ok:false + status。
+   */
+  userscriptFetchUrl?(payload: { url: string }): Promise<{
+    ok: boolean;
+    status?: number;
+    text?: string;
+    error?: string;
+  }>;
 
   /** 用户显式关闭 Browser tab；与 budget suspend 使用不同 IPC authority。 */
   browserViewCloseTab?(payload: BrowserViewCloseTabRequest): Promise<void>;

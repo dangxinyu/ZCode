@@ -49,6 +49,10 @@ import { FeatureDocAnalysisDialog } from "@/feature-knowledge/FeatureDocAnalysis
 import { TaskFindDialog } from "@/quickpick/TaskFindDialog.js";
 import { WorkspaceHeader } from "@/WorkspaceHeader.js";
 import { ExtensionPanelPageOverlay } from "@/extensionPanels/ExtensionPanelPageOverlay.js";
+import { useExtensionPanelPageStore } from "@/extensionPanels/extensionPanelPageStore.js";
+import { useExtensionBrowserSurfaceStore } from "@/extensionPanels/extensionBrowserSurfaceStore.js";
+import { ExtensionBrowserPageOverlay } from "@/extensionPanels/ExtensionBrowserPageOverlay.js";
+import { ExtensionPanelDialogLayer } from "@/extensionPanels/ExtensionPanelDialogLayer.js";
 import { ExtensionSessionRail } from "@/extensionPanels/ExtensionSessionRails.js";
 import { WorkspaceSidebar, type SidebarFileTreeOpenRequest } from "@/WorkspaceSidebar.js";
 import { AnimatedSidePanePanel } from "@/app-shell/AnimatedSidePanePanel.js";
@@ -361,6 +365,15 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
     null,
   );
   const [isSidebarFileTreeOpen, setIsSidebarFileTreeOpen] = useState(false);
+  // 扩展插件全页面激活时 Header 标题区跟随页面内容（U3-19）：浏览器页 = 窗口标题语义，
+  // 优先实时页面标题（未加载出时回退面板名）；其他插件全页面用面板名。页面关闭回落任务标题。
+  const extensionPage = useExtensionPanelPageStore((state) => state.active);
+  const browserSurfaceTitle = useExtensionBrowserSurfaceStore((state) => state.lastTitle);
+  const extensionPageTitle = extensionPage
+    ? extensionPage.kind === "browser"
+      ? browserSurfaceTitle || extensionPage.title
+      : extensionPage.title
+    : null;
   const workspaceKey = workspaceIdentity?.trim() || workspaceAbsPath;
   const screenshotSurfaceRequest = useBrowserScreenshotSurfaceRequest(sidePaneState?.tabs ?? []);
   const screenshotSurfaceTab = screenshotSurfaceRequest
@@ -850,6 +863,10 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
     });
   }, []);
   const showChatMainView = useCallback(() => {
+    // 主界面导航回聊天视图（新建任务 / 选中任务 / 返回）：同时关掉扩展全页浮层
+    // （U3-19 用户反馈「点新建任务还停在浏览器页」）。浏览器页是 keep-alive：close 只隐藏
+    // 浮层（webview 保活），再点侧栏浏览器入口原样回来；普通插件全页则随 close 销毁。
+    useExtensionPanelPageStore.getState().close();
     onWorkspaceMainViewChange("chat");
   }, [onWorkspaceMainViewChange]);
   const primaryNavigationBack = handleTaskNavBack;
@@ -1708,6 +1725,11 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                       workspacePath={workspaceAbsPath}
                       workspaceIdentity={workspaceIdentity}
                     />
+                    {/* 区块 3（会话右键菜单槽位）：「新增 / 打开面板」兜底条目的弹窗宿主。 */}
+                    <ExtensionPanelDialogLayer
+                      workspacePath={workspaceAbsPath}
+                      workspaceIdentity={workspaceIdentity}
+                    />
                     {/* 区块 3：会话左右留白挂件轨（session-left/right-rail）。
                         修复依据：此前两条轨绝对定位盖在会话区上，面板一开就压住正文。现改为占真实布局
                         宽度的一行——[左轨][会话内容列][右轨]，轨从头部（h-12）下方起，会话列整体让位。 */}
@@ -1732,6 +1754,7 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                           localWorkspacePath={workspaceLocalPathForRemoteMcpSync}
                           projectName={projectName}
                           activeTaskTitle={activeTaskTitle}
+                          extensionPageTitle={extensionPageTitle}
                           activeTaskChangeSummary={activeTaskChangeSummary}
                           activeTaskId={activeTaskId}
                           user={user}
@@ -1777,7 +1800,11 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                         sessionId={activeTaskId}
                       />
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                        <div className="min-h-0 flex-1 overflow-hidden">
+                        {/* relative：承载浏览器面板层（U3-19）。它必须渲染在 Header 下方而非盖住
+                            Header——Header 的 [app-region:drag] 条会从 OOPIF iframe 上方「透」上来，
+                            把插件 chrome 的点击/悬停整片吞掉（实测 2026-12-08），知识库主区页从未
+                            出现此问题，因其几何就在 Header 下方。 */}
+                        <div className="relative min-h-0 flex-1 overflow-hidden">
                           {isKnowledgeTabActive ? (
                             // 知识库在主区开页（用户指定 2026-11-25）：侧栏任务列表保留、不被覆盖，
                             // 不再走整窗 overlay（旧实现连侧栏一起盖住）。
@@ -1921,6 +1948,14 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                               </ScopedErrorBoundary>
                             </main>
                           )}
+                          {/* U3-19：浏览器面板层——几何与知识库主区页一致（Header 下方），
+                              keep-alive 语义不变：首开后常驻，非激活 hidden 不卸载。 */}
+                          <ExtensionBrowserPageOverlay
+                            workspacePath={workspaceAbsPath}
+                            workspaceIdentity={workspaceIdentity}
+                            remoteSessionId={workspaceRemoteSessionId}
+                            browserSurfaceSupported={supportsEmbeddedBrowser === true}
+                          />
                         </div>
                       </div>
                       <ExtensionSessionRail

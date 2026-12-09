@@ -119,9 +119,16 @@ function toPluginInfo(plugin: PluginMetadata, configResult?: ConfigResult): ZCod
               location: panel.location,
               entry: panel.entry,
               ...(panel.icon !== undefined ? { icon: panel.icon } : {}),
+              ...(panel.menuEmptyLabel !== undefined
+                ? { menuEmptyLabel: panel.menuEmptyLabel }
+                : {}),
+              ...(panel.menuEmptyLabelI18n
+                ? { menuEmptyLabelI18n: panel.menuEmptyLabelI18n }
+                : {}),
               ...(panel.scope !== undefined ? { scope: panel.scope } : {}),
               ...(panel.layout !== undefined ? { layout: panel.layout } : {}),
               ...(panel.appearance !== undefined ? { appearance: panel.appearance } : {}),
+              ...(panel.kind !== undefined ? { kind: panel.kind } : {}),
               ...(panel.titleI18n ? { titleI18n: panel.titleI18n } : {}),
               ...(panel.permissions ? { permissions: [...panel.permissions] } : {}),
             })),

@@ -189,6 +189,8 @@ export type {
   ChromeBrowserDataImportError,
   ChromeBrowserDataImportOptions,
   ChromeBrowserDataImportResult,
+  PluginBrowserBookmarkNode,
+  PluginBrowserChromeBookmarksResult,
   ConnectRemoteRequest,
   CreateTempTextAttachmentRequest,
   CreateTempTextAttachmentResult,

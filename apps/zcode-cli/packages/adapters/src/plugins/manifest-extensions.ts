@@ -12,8 +12,11 @@ import type {
 // 词表 / 槽位可用性裁决仍在挂载运行时阶段，职责不合并。
 import {
   EXTENSION_PANEL_APPEARANCE_MOUNT_POINTS,
+  EXTENSION_PANEL_BROWSER_KIND_MOUNT_POINTS,
   EXTENSION_PANEL_LAYOUT_MOUNT_POINTS,
+  EXTENSION_PANEL_MENU_LABEL_MOUNT_POINTS,
   isExtensionPanelAppearance,
+  isExtensionPanelKind,
   isExtensionPanelLayout,
   isExtensionPanelMountPointId,
   isExtensionPanelScope,
@@ -21,6 +24,7 @@ import {
 } from "@zcode/shared";
 import type {
   ExtensionPanelAppearance,
+  ExtensionPanelKind,
   ExtensionPanelLayout,
   ExtensionPanelScope,
 } from "@zcode/shared";
@@ -256,8 +260,31 @@ function parsePanelDeclaration(
   ) {
     return undefined;
   }
+  // 面板类型：browser（网页承载区由宿主渲染）仅全页面板槽位适用；词表外或声明在
+  // 别的槽位 → 拒载该条目（fail-closed 同 scope/appearance 策略）。
+  if (
+    record.kind !== undefined &&
+    (!(EXTENSION_PANEL_BROWSER_KIND_MOUNT_POINTS as readonly string[]).includes(record.location) ||
+      typeof record.kind !== "string" ||
+      !isExtensionPanelKind(record.kind))
+  ) {
+    return undefined;
+  }
   // 图标 id：只校验 kebab 形态（区块 3 图标入口槽位）；词表外 id 由 UI 投影回退，不拒载。
   if (record.icon !== undefined && (typeof record.icon !== "string" || !ICON_ID_PATTERN.test(record.icon))) {
+    return undefined;
+  }
+  // 菜单兜底条目文案：仅会话右键菜单槽位适用（其他槽位没有「打开面板」兜底条目语义，声明即拒载）。
+  if (
+    (record.menuEmptyLabel !== undefined || record.menuEmptyLabelI18n !== undefined) &&
+    !(EXTENSION_PANEL_MENU_LABEL_MOUNT_POINTS as readonly string[]).includes(record.location)
+  ) {
+    return undefined;
+  }
+  if (record.menuEmptyLabel !== undefined && (typeof record.menuEmptyLabel !== "string" || record.menuEmptyLabel.trim().length === 0)) {
+    return undefined;
+  }
+  if (record.menuEmptyLabelI18n !== undefined && !isStringRecord(record.menuEmptyLabelI18n)) {
     return undefined;
   }
   return {
@@ -270,6 +297,13 @@ function parsePanelDeclaration(
     ...(record.layout !== undefined ? { layout: record.layout as ExtensionPanelLayout } : {}),
     ...(record.appearance !== undefined
       ? { appearance: record.appearance as ExtensionPanelAppearance }
+      : {}),
+    ...(record.kind !== undefined ? { kind: record.kind as ExtensionPanelKind } : {}),
+    ...(record.menuEmptyLabel !== undefined
+      ? { menuEmptyLabel: record.menuEmptyLabel.trim() }
+      : {}),
+    ...(record.menuEmptyLabelI18n
+      ? { menuEmptyLabelI18n: { ...(record.menuEmptyLabelI18n as Record<string, string>) } }
       : {}),
     ...(record.titleI18n ? { titleI18n: { ...(record.titleI18n as Record<string, string>) } } : {}),
     ...(record.permissions ? { permissions: [...(record.permissions as string[])] } : {}),

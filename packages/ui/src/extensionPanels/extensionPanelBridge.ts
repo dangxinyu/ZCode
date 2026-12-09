@@ -7,6 +7,8 @@ import {
   PLUGIN_PANEL_METHODS,
   PLUGIN_PANEL_PROTOCOL_VERSION,
   PLUGIN_PANEL_REQUEST_TIMEOUT_MS,
+  pluginPanelBrowserNavigateParamsSchema,
+  pluginPanelBrowserMenuRegisterParamsSchema,
   pluginPanelPluginDataGetParamsSchema,
   pluginPanelPluginDataSetParamsSchema,
   pluginPanelFloatingCloseParamsSchema,
@@ -20,6 +22,8 @@ import {
   pluginPanelResizePanelParamsSchema,
   pluginPanelToolInvokeParamsSchema,
   type ExtensionUiPermission,
+  type PluginPanelBridgeEvent,
+  type PluginPanelBrowserMenuItem,
   type PluginPanelErrorCode,
   type PluginPanelFloatingOpenParams,
   type PluginPanelRequestFrame,
@@ -57,17 +61,32 @@ interface ExtensionPanelBridgeRequestHandlers {
   ): Promise<void>;
   /** 置顶：把实例移到同部件堆叠的最上层（面板内的事件传不到宿主文档，只能走桥）。 */
   floatingFocus?(id: string): Promise<void>;
+  /**
+   * 浏览器面板（kind:"browser"，U3-19）的网页承载区指令：宿主复合浮层传入，
+   * 把指令转交给承载区的 webview。未传入时（普通面板容器）方法按 not available 拒绝。
+   */
+  browserNavigate?(url: string): void;
+  browserBack?(): void;
+  browserForward?(): void;
+  browserReload?(): void;
+  browserStop?(): void;
+  /**
+   * 承载区右键菜单扩展点（U3-19）：面板整体替换式注册自定义菜单项；未传入时方法拒绝。
+   * 用户点击已注册项后宿主经 browser-menu-action 事件回传 item id。
+   */
+  browserMenuRegister?(items: PluginPanelBrowserMenuItem[]): void;
 }
 
 interface ExtensionPanelBridgeOptions {
   pluginId: string;
   panelId: string;
   capabilities: readonly ExtensionUiPermission[];
-  /** workspace-context 权限授予时才携带路径字段（U3-11）。 */
+  /** workspace-context 权限授予时才携带路径字段（U3-11）；调用来源附加键（taskId 等）同规则。 */
   context: {
     workspaceRoot?: string;
     workingDirectory?: string;
     sessionId?: string;
+    [key: string]: string | undefined;
   };
   /** 无边框悬浮实例文档专有：随 host-info 下发，面板据此区分自己这个实例。 */
   instanceId?: string;
@@ -287,6 +306,46 @@ export class ExtensionPanelBridge {
         handlers.openExternal(params.url);
         return { ok: true };
       }
+      case PLUGIN_PANEL_METHODS.browserNavigate: {
+        const params = pluginPanelBrowserNavigateParamsSchema.parse(frame.params);
+        if (!handlers.browserNavigate) throw new Error("browser surface not available");
+        // 仅 http/https：与 open-external 同界，file:/javascript: 等一律拒绝（U3-19）。
+        const parsedUrl = new URL(params.url);
+        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+          throw new ExtensionPanelBridgeError(
+            "bad-request",
+            `browser-navigate protocol not allowed: ${parsedUrl.protocol}`,
+          );
+        }
+        handlers.browserNavigate(params.url);
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.browserBack: {
+        if (!handlers.browserBack) throw new Error("browser surface not available");
+        handlers.browserBack();
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.browserForward: {
+        if (!handlers.browserForward) throw new Error("browser surface not available");
+        handlers.browserForward();
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.browserReload: {
+        if (!handlers.browserReload) throw new Error("browser surface not available");
+        handlers.browserReload();
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.browserStop: {
+        if (!handlers.browserStop) throw new Error("browser surface not available");
+        handlers.browserStop();
+        return { ok: true };
+      }
+      case PLUGIN_PANEL_METHODS.browserMenuRegister: {
+        const params = pluginPanelBrowserMenuRegisterParamsSchema.parse(frame.params);
+        if (!handlers.browserMenuRegister) throw new Error("browser surface not available");
+        handlers.browserMenuRegister(params.items);
+        return { ok: true };
+      }
       default:
         throw new Error(`unknown panel method: ${frame.method}`);
     }
@@ -313,11 +372,8 @@ export class ExtensionPanelBridge {
     this.port.postMessage(frame);
   }
 
-  /** 主题 / 语言 / 能力变化推送（U3-11 / U3-16）。 */
-  pushEvent(
-    event: "theme-changed" | "locale-changed" | "capabilities-changed",
-    payload: unknown,
-  ): void {
+  /** 主题 / 语言 / 能力 / 浏览器状态推送（U3-11 / U3-16 / U3-19）。 */
+  pushEvent(event: PluginPanelBridgeEvent, payload: unknown): void {
     if (!this.ready || this.closed) return;
     this.send({ kind: "event", event, payload });
   }

@@ -19,6 +19,7 @@ import {
 import { bashOutputDisplaySchema } from "../bash-output-display.js";
 import {
   EXTENSION_PANEL_APPEARANCES,
+  EXTENSION_PANEL_KINDS,
   EXTENSION_PANEL_LAYOUTS,
   EXTENSION_PANEL_SCOPES,
 } from "../plugin-panel-protocol.js";
@@ -2602,12 +2603,17 @@ export const zcodePluginUiPanelSchema = z
     permissions: z.array(z.string()).optional(),
     // 图标入口槽位（sidebar-item / header-action）的宿主内置图标 id；词表外由 UI 回退。
     icon: nonEmptyString.optional(),
+    // 会话右键菜单槽位的兜底条目文案（仅 session-context-menu 可声明，清单校验负责门控）。
+    menuEmptyLabel: nonEmptyString.optional(),
+    menuEmptyLabelI18n: z.record(z.string(), z.string()).optional(),
     // 展示范围（EXTENSION_PANEL_SCOPES 词表）：always（缺省）/ session / draft。
     scope: z.enum(EXTENSION_PANEL_SCOPES).optional(),
     // 排布（EXTENSION_PANEL_LAYOUTS 词表）：stack 可并排（缺省）/ exclusive 独占该槽位。
     layout: z.enum(EXTENSION_PANEL_LAYOUTS).optional(),
     // 外观（EXTENSION_PANEL_APPEARANCES 词表）：window 带宿主外壳（缺省）/ bare 无边框多实例。
     appearance: z.enum(EXTENSION_PANEL_APPEARANCES).optional(),
+    // 面板类型（EXTENSION_PANEL_KINDS 词表）：general（缺省）/ browser（宿主网页承载区复合宿主）。
+    kind: z.enum(EXTENSION_PANEL_KINDS).optional(),
     // 面板内容入口（插件根内相对路径）：UI 宿主据此构造 zcode-ext-panel:// 源或
     // panelAsset/get 请求（spec U3-3）。
     entry: nonEmptyString,

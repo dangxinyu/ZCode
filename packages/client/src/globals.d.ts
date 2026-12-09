@@ -116,6 +116,12 @@ declare global {
       onNewTab(handler: () => void): () => void;
       /** 注册内置浏览器 webview 请求打开新页面的回调，返回 disposer */
       onOpenBrowserUrl?(handler: (request: EmbeddedBrowserOpenUrlRequest) => void): () => void;
+      /** 注册插件浏览器 guest 的 popup 请求（U3-19：浮层开新页签），返回 disposer */
+      onPluginBrowserOpenUrl?(handler: (request: { url: string }) => void): () => void;
+      /** 读取本机默认 Chrome Profile 的收藏（U3-19 书签栏同步导入）。 */
+      getPluginBrowserChromeBookmarks?(): Promise<
+        import("@zcode/shared").PluginBrowserChromeBookmarksResult
+      >;
       onBrowserViewReady?(
         handler: (payload: {
           workspaceKey: string;
@@ -238,6 +244,19 @@ declare global {
       }): Promise<void>;
       /** 重建 `<webview>` 前让 main 精确断开旧 guest 的 CDP。 */
       browserViewDetachGuest?(payload: { key: string; webContentsId: number }): Promise<boolean>;
+      /** 停靠式 DevTools（U3-19）：开关 + 边界同步（窗口内容区 DIP）。 */
+      browserDevtoolsDock?(payload: {
+        webContentsId: number;
+        docked: boolean;
+        bounds: { x: number; y: number; width: number; height: number } | null;
+      }): Promise<void>;
+      /** 用户脚本「从 URL 导入」正文代取（U3-19）：main 代取，仅 http/https、8MB 上限。 */
+      userscriptFetchUrl?(payload: { url: string }): Promise<{
+        ok: boolean;
+        status?: number;
+        text?: string;
+        error?: string;
+      }>;
       browserViewCloseTab?(payload: BrowserViewCloseTabRequest): Promise<void>;
       browserViewReportResidency?(payload: BrowserViewResidencyReportPayload): Promise<void>;
       browserViewSuspendReady?(payload: { tabId: string; generation: number }): Promise<void>;

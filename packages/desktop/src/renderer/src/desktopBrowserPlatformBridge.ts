@@ -11,6 +11,8 @@ type DesktopBrowserPlatformBridge = Pick<
   | "onBrowserViewRestore"
   | "browserViewAttachGuest"
   | "browserViewDetachGuest"
+  | "browserDevtoolsDock"
+  | "userscriptFetchUrl"
   | "browserViewCloseTab"
   | "browserViewReportResidency"
   | "browserViewSuspendReady"
@@ -46,6 +48,11 @@ export const desktopBrowserPlatformBridge = {
     Promise.resolve({ ok: false, reason: "not-found", recoveryRequested: false }),
   browserViewDetachGuest: (payload) =>
     window.zcode.browserViewDetachGuest?.(payload) ?? Promise.resolve(false),
+  browserDevtoolsDock: (payload) =>
+    window.zcode.browserDevtoolsDock?.(payload) ?? Promise.resolve(),
+  userscriptFetchUrl: (payload) =>
+    window.zcode.userscriptFetchUrl?.(payload) ??
+    Promise.resolve({ ok: false, error: "not_supported" }),
   browserViewCloseTab: (payload) =>
     window.zcode.browserViewCloseTab?.(payload) ?? Promise.resolve(),
   browserViewReportResidency: (payload) =>
