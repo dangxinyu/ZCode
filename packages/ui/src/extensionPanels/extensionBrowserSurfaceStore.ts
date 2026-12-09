@@ -61,12 +61,14 @@ export function setResidentBrowserPanel(panel: ExtensionPanelPageRequest): void 
   });
 }
 
-export function addBrowserSurfaceTab(): string | null {
+/** 新开页签：url 传入 = 直接落到该页（右键「在新页签打开链接」），否则落首页/空白。 */
+export function addBrowserSurfaceTab(url?: string): string | null {
   const { tabs, homepageUrl } = useExtensionBrowserSurfaceStore.getState();
   if (tabs.length >= BROWSER_SURFACE_MAX_TABS) return null;
   const tab = newTab();
-  // 新标签直接落首页（设置页配置；未配置保持空白，deferEmptyGuest 下零成本）。
-  if (homepageUrl) tab.lastUrl = homepageUrl;
+  // 新标签落显式 URL > 首页（设置页配置）> 空白（deferEmptyGuest 下零成本）。
+  const targetUrl = url ?? homepageUrl;
+  if (targetUrl) tab.lastUrl = targetUrl;
   useExtensionBrowserSurfaceStore.setState({ tabs: [...tabs, tab], activeTabId: tab.id });
   return tab.id;
 }
@@ -111,12 +113,18 @@ export function setBrowserSurfaceTabPageState(
   tabId: string,
   patch: { url?: string; title?: string },
 ): void {
+  // about:blank 是 deferEmptyGuest 的占位首航，不是「访问过的页面」：写进 lastUrl 会让
+  // 首页导航的「激活标签仍空白」判断失效（首开 homepage 异步读回时 tab 已被污染），
+  // 恢复重挂时还会把空白页冻结成 initialUrl。title 照写（空白页为空，无影响）。
+  const urlPatch = patch.url === "about:blank" ? {} : patch.url !== undefined
+    ? { lastUrl: patch.url }
+    : {};
   const { tabs, activeTabId } = useExtensionBrowserSurfaceStore.getState();
   const next = tabs.map((tab) =>
     tab.id === tabId
       ? {
           ...tab,
-          ...(patch.url !== undefined ? { lastUrl: patch.url } : {}),
+          ...urlPatch,
           ...(patch.title !== undefined ? { title: patch.title } : {}),
         }
       : tab,

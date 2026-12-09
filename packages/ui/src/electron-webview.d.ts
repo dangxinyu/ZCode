@@ -70,6 +70,19 @@ declare global {
     y: number;
     linkURL?: string;
     selectionText?: string;
+    /** 点击目标是链接 / 图片 / 可编辑区域时的上下文（宿主菜单按此出标准项）。 */
+    srcURL?: string;
+    mediaType?: "none" | "image" | "audio" | "video" | "canvas" | "file" | "plugin";
+    isEditable?: boolean;
+    editFlags?: {
+      canUndo?: boolean;
+      canRedo?: boolean;
+      canCut?: boolean;
+      canCopy?: boolean;
+      canPaste?: boolean;
+      canDelete?: boolean;
+      canSelectAll?: boolean;
+    };
   }
   interface ElectronWebviewContextMenuEvent extends Event {
     params: ElectronWebviewContextMenuParams;
@@ -91,6 +104,11 @@ declare global {
     /** 忽略缓存的强制刷新（大刷新）；普通刷新走 reload()。 */
     reloadIgnoringCache(): void;
     stop(): void;
+    // 右键菜单标准编辑项的动作面（guest webContents 编辑命令；运行时有，d.ts 收录于 WebviewTag）。
+    cut(): void;
+    copy(): void;
+    paste(): void;
+    selectAll(): void;
     openDevTools(): void;
     closeDevTools(): void;
     isDevToolsOpened(): boolean;

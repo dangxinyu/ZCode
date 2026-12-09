@@ -88,6 +88,7 @@ import { WindowsTopLeftLogo } from "@/WindowsTopLeftLogo.js";
 import { DesktopWindowControls } from "@/DesktopWindowControls.js";
 import { WorkspaceHelpMenuButton } from "@/WorkspaceHelpMenuButton.js";
 import { ExtensionPanelPageOverlay } from "@/extensionPanels/ExtensionPanelPageOverlay.js";
+import { useExtensionPanelPageStore } from "@/extensionPanels/extensionPanelPageStore.js";
 import { ExtensionSettingsNavItems } from "@/extensionPanels/ExtensionEntryActions.js";
 import { WorkspaceSidebarFooter } from "@/WorkspaceSidebarFooter.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
@@ -587,13 +588,18 @@ export function SettingsPage({
   }, [selectedUsageCodingPlanSource, usageActiveTab, usageCodingPlanSources]);
   const setNewUserOnboardingOpen = useZCodeStore((state) => state.setNewUserOnboardingOpen);
   const requestOnboardingDialog = () => setNewUserOnboardingOpen(true);
+  const closeExtensionPanelPage = useExtensionPanelPageStore((state) => state.close);
   const setActiveSettingsSection = useCallback(
     (section: SettingsSectionId, fallbackSection: SettingsSectionId = activeSection) => {
       const resolvedSection = resolveSettingsSection(section, fallbackSection);
       setActiveSection(resolvedSection);
       writeLastSettingsSectionPreference(resolvedSection);
+      // 插件全页浮层（ExtensionPanelPageOverlay）与设置分区是两套独立状态：浮层盖住内容区，
+      // 切分区实际发生在浮层底下，用户视角是「点了没反应，要先点 ×」。这里把「导航到设置
+      // 分区」当作明确的关闭意图：分区切换即关浮层，导航立刻可见。
+      closeExtensionPanelPage();
     },
-    [activeSection],
+    [activeSection, closeExtensionPanelPage],
   );
   const handleOpenCodingPlanUpgradeSettings = useCallback(
     (

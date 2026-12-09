@@ -360,6 +360,13 @@ export const PlatformChannels = {
    * 仅 http/https，8MB 上限，30s 超时。
    */
   UserscriptFetchUrl: "zcode:userscript-fetch-url",
+  /**
+   * Main → Renderer：插件浏览器（kind:"browser"，browserKey 以 browser-plugin: 前缀登记）
+   * guest 内的 target=_blank / window.open 请求（U3-19）。这些请求必须落回插件浏览器浮层
+   * 开新页签——不能走 OpenBrowserUrl（内置浏览器侧栏）：浮层盖住主界面时侧栏后台挂载
+   * 不可见，表现为「点击没反应」且 guest 在后台堆积（tab-limit 反复关旧页）。
+   */
+  PluginBrowserOpenUrl: "zcode:plugin-browser-open-url",
   /** Renderer → Main：用户显式关闭 Browser tab。 */
   BrowserViewCloseTabFromRenderer: "zcode:browser-view-close-tab-from-renderer",
   /** Renderer → Main：上报 Browser tab residency/display facts。 */
@@ -1010,6 +1017,10 @@ export interface PlatformChannelMap {
   [PlatformChannels.UserscriptFetchUrl]: {
     request: { url: string };
     response: { ok: boolean; status?: number; text?: string; error?: string };
+  };
+  [PlatformChannels.PluginBrowserOpenUrl]: {
+    request: { url: string };
+    response: void;
   };
   [PlatformChannels.BrowserViewCloseTabFromRenderer]: {
     request: BrowserViewCloseTabRequest;

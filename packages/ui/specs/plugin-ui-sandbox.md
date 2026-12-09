@@ -336,6 +336,44 @@
 >      **⚠ 盲区补完（同日实测）**：webview 获焦只派发**不冒泡的 `focus`**（无 focusin；
 >      普通 div 两者都发）——监听必须 `focus` + `focusin` 双挂（capture 均可收到），
 >      右键菜单收起同款修复。焦点事件派发是跨进程异步的，收起有一帧延迟属正常。
+>  12. **右键菜单覆盖语义与上下文标准项**（2026-12-08 用户提问「页面自带右键菜单会不会被
+>      无条件覆盖」）。**CDP 实测结论：不会**——页面在 `contextmenu` DOM 事件 preventDefault
+>      （自绘菜单的标准做法）时，Chromium 根本不向宿主派发 webview `context-menu` 事件
+>      （探针：guest 装断言后右键，宿主菜单不弹、guest 计数器 +1），页面菜单照常工作。
+>      宿主只替换「默认菜单」层，代价是默认菜单自带的编辑/链接/图片能力丢失——补齐：
+>      ①菜单项按 params 上下文动态出（`editFlags` 驱动剪切/复制/粘贴，`linkURL` 出
+>      「在新页签打开链接 + 复制链接地址」，`mediaType==="image"` 出「复制图片地址」，全部
+>      缺席时整区隐藏）；②编辑动作走 guest 编辑命令（shim 补 `cut/copy/paste/selectAll`），
+>      剪贴板写优先 `navigator.clipboard`、隐藏 textarea + `execCommand` 兜底；③「在新页签
+>      打开链接」经新 prop `onRequestNewTab` 上浮到浮层 `addBrowserSurfaceTab(url)`（显式
+>      URL > 首页 > 空白）。shim params 同步补 `editFlags/srcURL/mediaType/isEditable`。
+>  13. **主导航与首开的两个回归**（2026-12-08 用户反馈）：①「点浏览器后新建任务，页面停在
+>      浏览器页」——浮层显示只由 `extensionPanelPageStore.active` 驱动，主导航
+>      （`showChatMainView`：新建任务 / 选中任务 / 返回）不碰它。修复 = `showChatMainView`
+>      统一 `close()` 扩展全页（浏览器页 keep-alive 仅隐藏、可再开；普通插件全页随 close
+>      销毁）。②「新开软件首次点浏览器不落主页，关闭再开才正常」——首开时 homepage 异步
+>      读取未回，webview 先加载 about:blank，dom-ready 的 chrome 状态回推把
+>      `tab.lastUrl` 污染成 about:blank，homepage 读回后「激活标签仍空白才导航」判断
+>      失效；第二次打开 homepage 已在内存、命令早于污染发出故正常。修复三处：
+>      `setBrowserSurfaceTabPageState` 不把 about:blank 写进 lastUrl（占位不是访问记录，
+>      也避免恢复时冻结成 initialUrl）＋ 浮层导航 effect 对 about:blank 双保险 ＋
+>      历史记录过滤 about:blank。
+>  14. **插件浏览器 guest 的 popup 路由**（2026-12-09 用户反馈「点搜索结果没反应/落首页」）。
+>      Electron 41 已移除 webview 的 `new-window` 渲染器事件，guest 的 window.open 走宿主
+>      `did-attach-webview` 挂的 `setWindowOpenHandler`（desktopWindowChrome）——此前插件
+>      guest 与内置浏览器共用兜底：URL 经 `OpenBrowserUrl` 开**右侧内置侧栏**，而插件浮层
+>      盖住主界面时侧栏只后台挂载不可见（owner sessionId="unscoped" → isCurrentOwner=false
+>      不抢焦点），表现为「点击没反应」+ guest 后台堆积。修复三层：①新通道
+>      `zcode:plugin-browser-open-url`（preload/globals/渲染桥四层齐备），main 按
+>      `owner.tabId.startsWith("browser-plugin:")` 识别插件 guest 单独推送，浮层常驻订阅
+>      → `addBrowserSurfaceTab(url)`；②跳板 URL（Bing /ck/a 等重定向链）由 main
+>      `net.fetch`（带原 referrer、8s 超时、读 res.url 后弃流）先跟随重定向解析真实目标
+>      再推送，失败降级原 URL；③**命令导航兜底**：新页签的 initialUrl 直载会被 guest
+>      销毁→rebind→restore 链路替换成其他 URL（main 的 `tab.cachedUrl` 在该窗口内记到了
+>      别的页面，重挂 restore 把 wx.qq.com 冲掉——污染写入点尚未钉死，留待打点），浮层
+>      开页签后随即发 navigate 命令，dom-ready 后命令 loadURL 强纠偏（同 URL 时 openUrl
+>      按 lastRequestedUrlRef 去重不重复导航）。CDP 实测：Bing 结果点击 → 新页签稳定落
+>      wx.qq.com，10s 后无回跳。
 
 ## 背景与问题
 

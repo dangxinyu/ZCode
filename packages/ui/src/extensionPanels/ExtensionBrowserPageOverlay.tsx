@@ -99,6 +99,7 @@ function BrowserSurfaceViewport({
   commandRequest,
   onChromeStateChange,
   browserContextMenu,
+  onRequestNewTab,
   devtoolsSuppressed,
 }: {
   panelKey: string;
@@ -116,6 +117,8 @@ function BrowserSurfaceViewport({
     pluginItems: PluginPanelBrowserMenuItem[];
     onPluginMenuItemClick: (itemId: string) => void;
   } | null;
+  /** 右键「在新页签打开链接」：上浮到浮层（新开浏览器页签并导航）。 */
+  onRequestNewTab?: (url: string) => void;
   /** 历史抽屉等宿主浮层打开时置 true：原生停靠 DevTools 视图临时让位（原生层盖住 DOM）。 */
   devtoolsSuppressed: boolean;
 }) {
@@ -139,6 +142,7 @@ function BrowserSurfaceViewport({
       commandRequest={commandRequest}
       onChromeStateChange={onChromeStateChange}
       browserContextMenu={browserContextMenu}
+      onRequestNewTab={onRequestNewTab}
       devtoolsSuppressed={devtoolsSuppressed}
     />
   );
@@ -237,6 +241,10 @@ export function ExtensionBrowserPageOverlay({
     () => ({ pluginItems: pluginMenuItems, onPluginMenuItemClick: handlePluginMenuItemClick }),
     [pluginMenuItems, handlePluginMenuItemClick],
   );
+  // 右键「在新页签打开链接」（U3-19）：复用新建页签流，显式 URL 直接落页（超上限静默忽略）。
+  const handleBrowserOpenInNewTab = useCallback((url: string) => {
+    addBrowserSurfaceTab(url);
+  }, []);
 
   // 承载区右侧抽屉（U3-19）：history = 浏览历史，scripts = 用户脚本管理（一期宿主简版）。
   // 互斥；打开期间原生停靠 DevTools 让位（原生层盖住 DOM，见 devtoolsSuppressed）。
@@ -385,6 +393,23 @@ export function ExtensionBrowserPageOverlay({
 
   const pluginService: IPluginManagementService =
     targetServiceResolution.services.pluginManagementService;
+  // 插件浏览器 guest 的 popup（target=_blank / window.open，U3-19）：main 按
+  // browser-plugin 前缀识别 guest 后推送到这里，落回本浮层开新页签（上限满静默忽略）。
+  // 订阅挂在常驻浮层上——浮层 hidden 也接收，链接目标与当前显示页签无关。
+  // 命令导航兜底：新页签的 initialUrl 直载可能被 guest 恢复/重挂机制替换成别的 URL
+  // （实测 Bing 搜索结果点击落回了首页），dom-ready 后的命令 loadURL 保证最终落真实目标；
+  // 若直载已是该 URL，openUrl 按 lastRequestedUrlRef 去重不会二次导航。
+  useEffect(() => {
+    if (!platform.onPluginBrowserOpenUrl) return;
+    return platform.onPluginBrowserOpenUrl((request) => {
+      if (!request?.url) return;
+      log.info(`[extension-panel] plugin browser guest popup -> new tab url=${request.url}`);
+      const tabId = addBrowserSurfaceTab(request.url);
+      if (!tabId) return;
+      handleBrowserCommand({ kind: "navigate", url: request.url });
+    });
+  }, [handleBrowserCommand, platform]);
+
   // 首页（U3-19 设置页）：浏览器页打开 / 切换显示时读设置页写入的插件数据（key=homepage）。
   // 未配置 = 空白页（缺省行为不变）。
   const homepageUrl = useExtensionBrowserSurfaceStore((state) => state.homepageUrl);
@@ -411,9 +436,12 @@ export function ExtensionBrowserPageOverlay({
     };
   }, [mountedPanel, pluginService, shownOpen, workspaceIdentity, workspacePath]);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
-  // 首页应用：激活标签仍空白（从未导航）时加载首页；新标签在创建时已带首页（store）。
+  // 首页应用：激活标签从未真正导航（lastUrl 为空 / 仅 about:blank 占位）时加载首页；
+  // 新标签在创建时已带首页（store）。about:blank 双保险：首开时 chrome 状态回推可能
+  // 早于 homepage 异步读回抵达（store 已过滤，此处防御旧值），不放过导航窗口。
   useEffect(() => {
-    if (!homepageUrl || !activeTab || activeTab.lastUrl) return;
+    if (!homepageUrl || !activeTab) return;
+    if (activeTab.lastUrl && activeTab.lastUrl !== "about:blank") return;
     handleBrowserCommand({ kind: "navigate", url: homepageUrl });
   }, [activeTab, handleBrowserCommand, homepageUrl]);
   // 换面板：上一个面板注册的菜单项与在途回传一并清掉，避免串台。
@@ -565,6 +593,7 @@ export function ExtensionBrowserPageOverlay({
             commandRequest={tab.id === activeTabId ? commandRequest : null}
             onChromeStateChange={(state) => handleChromeStateChange(tab.id, state)}
             browserContextMenu={browserContextMenu}
+            onRequestNewTab={handleBrowserOpenInNewTab}
             devtoolsSuppressed={browserDrawer !== null}
           />
         ))}

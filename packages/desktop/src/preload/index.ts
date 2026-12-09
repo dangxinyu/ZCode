@@ -335,6 +335,12 @@ contextBridge.exposeInMainWorld("zcode", {
     ipcRenderer.on(PlatformChannels.OpenBrowserUrl, handler);
     return () => ipcRenderer.removeListener(PlatformChannels.OpenBrowserUrl, handler);
   },
+  /** 注册插件浏览器 guest 的 popup 请求（U3-19：落回插件浏览器浮层开新页签），返回 disposer */
+  onPluginBrowserOpenUrl: (callback: (request: { url: string }) => void): (() => void) => {
+    const handler = (_event: unknown, request: { url: string }) => callback(request);
+    ipcRenderer.on(PlatformChannels.PluginBrowserOpenUrl, handler);
+    return () => ipcRenderer.removeListener(PlatformChannels.PluginBrowserOpenUrl, handler);
+  },
   /** 注册 agent 首次 browser 命令建好受控 view 的回调（自动开 browser-use tab），返回 disposer */
   onBrowserViewReady: (
     callback: (payload: {

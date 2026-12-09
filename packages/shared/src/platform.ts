@@ -730,6 +730,8 @@ export interface IPlatformService {
 
   /** 注册内置浏览器 webview 请求打开新页面的回调，返回 disposer */
   onOpenBrowserUrl?(handler: (request: EmbeddedBrowserOpenUrlRequest) => void): () => void;
+  /** 注册插件浏览器 guest 的 popup 请求（U3-19：浮层开新页签），返回 disposer */
+  onPluginBrowserOpenUrl?(handler: (request: { url: string }) => void): () => void;
   /** 注册 agent 首次 browser 命令建好受控 view 的回调（自动开 browser-use tab），返回 disposer */
   onBrowserViewReady?(
     handler: (payload: {

@@ -116,6 +116,8 @@ declare global {
       onNewTab(handler: () => void): () => void;
       /** 注册内置浏览器 webview 请求打开新页面的回调，返回 disposer */
       onOpenBrowserUrl?(handler: (request: EmbeddedBrowserOpenUrlRequest) => void): () => void;
+      /** 注册插件浏览器 guest 的 popup 请求（U3-19：浮层开新页签），返回 disposer */
+      onPluginBrowserOpenUrl?(handler: (request: { url: string }) => void): () => void;
       onBrowserViewReady?(
         handler: (payload: {
           workspaceKey: string;

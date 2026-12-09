@@ -101,6 +101,7 @@ export function UnifiedBrowserView({
   onCommandHandled,
   onChromeStateChange,
   browserContextMenu,
+  onRequestNewTab,
   devtoolsSuppressed = false,
 }: {
   /** 受控视图 key（= tab.id / sessionId，agent 定位该 tab 用）。 */
@@ -180,6 +181,8 @@ export function UnifiedBrowserView({
     pluginItems?: PluginPanelBrowserMenuItem[];
     onPluginMenuItemClick?: (itemId: string) => void;
   } | null;
+  /** 右键「在新页签打开链接」（U3-19）：由浏览器浮层承接（新开页签并直接导航）。 */
+  onRequestNewTab?: (url: string) => void;
   /**
    * 原生停靠视图临时让位（U3-19）：历史抽屉等宿主 DOM 浮层打开时置 true——WebContentsView
    * 是原生层、盖住一切 DOM，必须先撤下（容器与 DevTools 前端保留，关闭浮层即回位）。
@@ -1025,9 +1028,13 @@ export function UnifiedBrowserView({
   }, [browserState.isReady, platform, runWebviewAction, webview]);
 
   // ---- 承载区右键菜单（U3-19）：宿主接管 webview 右键，内置调试工具 + 插件注册项 ----
+  // 覆盖语义（CDP 实测 2026-12-08）：页面自绘菜单（contextmenu preventDefault）时 Chromium
+  // 根本不发 context-menu 事件，页面菜单照常工作——宿主只替换"默认菜单"层。因此接管层
+  // 按 params 上下文补齐默认菜单应有的标准项（编辑组 / 链接组 / 图片组），避免功能缺失。
   const [browserContextMenuState, setBrowserContextMenuState] = useState<{
     anchorX: number;
     anchorY: number;
+    params: ElectronWebviewContextMenuParams;
   } | null>(null);
   useEffect(() => {
     if (!browserContextMenu) return;
@@ -1040,7 +1047,7 @@ export function UnifiedBrowserView({
       // 直接用作 fixed 锚点，叠加 getBoundingClientRect 会双倍偏移（菜单弹到点击点右下方）。
       const anchorX = Math.min(Math.max(params.x, 8), window.innerWidth - 220);
       const anchorY = Math.min(Math.max(params.y, 8), window.innerHeight - 160);
-      setBrowserContextMenuState({ anchorX, anchorY });
+      setBrowserContextMenuState({ anchorX, anchorY, params });
     };
     node.addEventListener("context-menu", listener);
     // guest 内的点击不产生宿主 DOM 事件，Radix 的 outside-click 关不掉菜单。实测（CDP 探针
@@ -1096,6 +1103,45 @@ export function UnifiedBrowserView({
     },
     [browserContextMenu],
   );
+  // 上下文标准项动作面：编辑命令直走 guest（cut/copy/paste/selectAll），剪贴板写优先
+  // navigator.clipboard、execCommand 兜底，链接走 onRequestNewTab 由浮层开新页签。
+  const handleContextMenuEditAction = useCallback(
+    (action: "cut" | "copy" | "paste") => {
+      setBrowserContextMenuState(null);
+      const node = webview;
+      if (!node || !browserState.isReady) return;
+      runWebviewAction(() => node[action]());
+    },
+    [browserState.isReady, runWebviewAction, webview],
+  );
+  const handleContextMenuCopyText = useCallback((text: string) => {
+    setBrowserContextMenuState(null);
+    if (!text) return;
+    const fallbackCopy = () => {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand("copy");
+      } catch (error) {
+        logger.debug("[browser-use] execCommand copy 失败", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      textarea.remove();
+    };
+    navigator.clipboard?.writeText(text).catch(fallbackCopy);
+  }, []);
+  const handleContextMenuOpenLinkInNewTab = useCallback(
+    (url: string) => {
+      setBrowserContextMenuState(null);
+      if (url) onRequestNewTab?.(url);
+    },
+    [onRequestNewTab],
+  );
 
   // 浏览历史（U3-19）：url / 标题变化即记录（含 SPA 路由跳转）；仅插件浏览器表面入史，
   // 内置浏览器 / agent tab 不进历史。持久化在 browserNavHistoryStore（localStorage），
@@ -1103,7 +1149,8 @@ export function UnifiedBrowserView({
   const recordNavHistory = useBrowserNavHistoryStore((state) => state.record);
   useEffect(() => {
     if (!browserContextMenu) return;
-    if (!browserState.currentUrl) return;
+    // about:blank 是占位首航（deferEmptyGuest），不算访问记录，不进历史。
+    if (!browserState.currentUrl || browserState.currentUrl === "about:blank") return;
     recordNavHistory(browserState.currentUrl, browserState.title);
   }, [browserContextMenu, browserState.currentUrl, browserState.title, recordNavHistory]);
 
@@ -1508,6 +1555,52 @@ export function UnifiedBrowserView({
             />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-48">
+            {(() => {
+              // 标准上下文区（Chrome 语义）：链接 / 编辑 / 图片按 params 出现，全部缺席
+              // （如普通页面空白处右键）时整区隐藏，菜单退回纯调试 + 插件项。
+              const params = browserContextMenuState.params;
+              const canCut = params.editFlags?.canCut === true;
+              const canCopy = params.editFlags?.canCopy === true;
+              const canPaste = params.editFlags?.canPaste === true;
+              const linkUrl = params.linkURL;
+              const imageSrc = params.mediaType === "image" ? params.srcURL : undefined;
+              const hasContextItems = Boolean(linkUrl || imageSrc || canCut || canCopy || canPaste);
+              return (
+                <>
+                  {linkUrl ? (
+                    <>
+                      <DropdownMenuItem onSelect={() => handleContextMenuOpenLinkInNewTab(linkUrl)}>
+                        {intl.formatMessage({ id: "browser.menuOpenLinkInNewTab" })}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => handleContextMenuCopyText(linkUrl)}>
+                        {intl.formatMessage({ id: "browser.menuCopyLinkAddress" })}
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                  {canCut ? (
+                    <DropdownMenuItem onSelect={() => handleContextMenuEditAction("cut")}>
+                      {intl.formatMessage({ id: "browser.menuCut" })}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canCopy ? (
+                    <DropdownMenuItem onSelect={() => handleContextMenuEditAction("copy")}>
+                      {intl.formatMessage({ id: "browser.menuCopy" })}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canPaste ? (
+                    <DropdownMenuItem onSelect={() => handleContextMenuEditAction("paste")}>
+                      {intl.formatMessage({ id: "browser.menuPaste" })}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {imageSrc ? (
+                    <DropdownMenuItem onSelect={() => handleContextMenuCopyText(imageSrc)}>
+                      {intl.formatMessage({ id: "browser.menuCopyImageAddress" })}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {hasContextItems ? <DropdownMenuSeparator /> : null}
+                </>
+              );
+            })()}
             <DropdownMenuItem onSelect={handleContextMenuHardReload}>
               {intl.formatMessage({ id: "browser.hardReload" })}
             </DropdownMenuItem>

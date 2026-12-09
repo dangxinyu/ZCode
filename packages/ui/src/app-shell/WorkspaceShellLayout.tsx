@@ -863,6 +863,10 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
     });
   }, []);
   const showChatMainView = useCallback(() => {
+    // 主界面导航回聊天视图（新建任务 / 选中任务 / 返回）：同时关掉扩展全页浮层
+    // （U3-19 用户反馈「点新建任务还停在浏览器页」）。浏览器页是 keep-alive：close 只隐藏
+    // 浮层（webview 保活），再点侧栏浏览器入口原样回来；普通插件全页则随 close 销毁。
+    useExtensionPanelPageStore.getState().close();
     onWorkspaceMainViewChange("chat");
   }, [onWorkspaceMainViewChange]);
   const primaryNavigationBack = handleTaskNavBack;
