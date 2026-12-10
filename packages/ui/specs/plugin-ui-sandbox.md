@@ -467,6 +467,64 @@
 >      settings-nav-item 面板、删 ui/settings.html，底部插件设置区入口随重启 reseed 消失
 >      （运行中的旧插件列表要等下一次 dev client 启动）。设置导航/分区 id 不新增
 >      （browserPanel 试过已回退）。
+>      17g.（同日）会话坞（IDEA AI 工具窗形态，用户拍板）：绑定弹窗保留，新建路径升级为
+>      浏览器视口右侧常驻坞——chrome 行 PanelRight 开关（extension-browser-session-dock-
+>      toggle）+ aside 坞（header/绑定态行/搜索/会话列表/新建按钮），与弹窗共用
+>      sessionFilter·bindSessionRows 数据链（useGlobalTaskList 订阅门扩为弹窗∨坞）。
+>      默认展开且浮层隐藏不清状态（用户反馈：收起状态等于不存在）；「新建会话并绑定」
+>      修复「点了没用」根因——浮层 absolute inset-0 盖住主区，startDraft 的草稿 composer
+>      在浮层背后，现发起后 close() 露出 composer，补绑成功（挂起 effect）自动
+>      openBrowserSurfacePanel 重开浮层并激活绑定页签，闭环回浏览器。坞绑定即选即绑
+>      不关坞；弹窗仍一次性的模态交互。
+>      17h.（同日）坞内对话本体（L3 落地，用户拍板「绑定完了呢？我需要上下文，我需要
+>      在这个侧滑窗口中与 AI 对话」）：复用仓库既有侧栏 pane 模式——
+>      V4PaneConversationProvider(workspace scope) + SessionPane（paneId 固定
+>      browser-session-dock，sessionId=绑定会话原地切换与主区同款不重挂；openTrigger
+>      "pane"；telemetryVisible=false；focused=浮层可见）。坞视图机：绑定→对话
+>      （transcript+composer 全套嵌入），绑定态行加 ListIcon 切换按钮回列表，解绑自动
+>      回落列表，行点击绑定后自动进对话；对话内链接 onOpenBrowserUrl 落回浏览器新页签。
+>      坞宽 w-80→w-96。坑：overlay 静态 import SessionPane 后 HMR 热替换会搅乱
+>      IntlProvider 初始化顺序（useZCodeIntl 必须在 Provider 内 连环崩、侧栏短暂清空）
+>      ——reload 即愈，生产打包无此路径；双挂载（主区+坞同会话）实测渲染无冲突。
+>      17i.（2026-12-10）弹窗并入坞（用户拍板「这俩功能合并一下得了，为啥非要弄俩」）：
+>      chrome 行只留一个 Link2 按钮=坞开关（保留 testid extension-browser-session-bind，
+>      高亮跟随坞开关态），PanelRight 独立开关与绑定弹窗整块删除（bindDialogOpen 态、
+>      useGlobalTaskList 门、shown-gate 清理、Dialog JSX ~139 行）；弹窗唯一独有的
+>      「绑定当前会话」一键入口挪进坞列表顶部（extension-browser-dock-bind-current，
+>      激活会话未绑在本页签时显示，绑定后随视图机进对话）。孤儿 i18n 键清理五枚
+>      （bindSession/bindSessionTitle/bindSessionHint/bindCurrentSection/bindPickSection/
+>      bindCurrentSession 独立键）。实测：用户当前会话绑定后坞内即见真实对话。
+>      17j.（2026-12-10）坞内 composer 收缩 + 拖宽（用户五连反馈的 3/4/5）：容器级
+>      Tailwind 任意变体 CSS——dock chat 范围内隐藏 browser-binding-capsule（坞即绑定
+>      入口，气泡点了回到自己）、隐藏全部 [data-capsule-label]（状态胶囊图标+计数）、
+>      隐藏常驻 Skill 触发器 span（size-7 按钮里 nowrap 文字裁出毛边，@xl 折叠不删
+>      DOM）。左边界拖拽把手（role=separator，280–640px 钳制，localStorage
+>      zcode.browser-dock-width.v1 记忆）用 pointer capture——光标拖进 webview 区域
+>      事件仍回传把手，不被 guest 截获断流。CDP 实测拖右 120px 384→264→钳 280 且落盘。
+>      遗留：①「工作目录不能选」待精确复现（主区 draft 的 ChatEmptyWorkspacePreviewMenu
+>      无 disabled 门、功能正常；坞内直接选目录需把 workspaceTabs+回调链穿进 overlay，
+>      另立需求）；②ambient 仅 tabCount+currentUrl，操作走 claimTab 设计链路，共享
+>      node_repl 连接身份过期无法代验，待用户坞内实测。
+>      17k.（2026-12-10）工作目录可见化（用户拍板「没有任何一个地方能告诉我当前的
+>      工作目录是哪的」）：坞头部加目录 chip（FolderIcon+末段目录名，本地路径取末段、
+>      带 workspaceIdentity 优先展示身份，tooltip 全路径）——坞的列表/新建/对话全部
+>      锁定在该目录，选择与新建从此有目录上下文；新建按钮文案带目录名
+>      （browser.dockNewSessionDir「新建会话并绑定 · {dir}」）。本地化路径解析兼容
+>      正反斜杠。注意：列表仍按当前 workspace 过滤（sessions index 同源），跨目录
+>      选会话/建会话需穿 workspaceTabs+回调链进 overlay，另立需求未做。
+>      17l.（2026-12-10）目录可选 + 坞内新建（用户两拍板「选目录再新建」「点了就新建
+>      会话就得了，别跳新建界面」）：① 头部目录 chip 升级为 DropdownMenu 选择器，列出
+>      已打开的 workspace tab（只读禁选，选中打勾）——列表与主区 draft 菜单同源
+>      （sessions index/tab store）；已知未打开的 workspace 不列（UI state 不存路径，
+>      远程条目有损，先保持主菜单同源语义，未开先开包）。② 新建按钮按目标分流：
+>      本目录=「新建会话并绑定 · dir」；跨目录=「新建会话 · dir」。③ **坞内联新建**：
+>      点新建原地切 SessionPane 草稿态（sessionId=null，dockDraftScope 跟随 chip 目标），
+>      不关浮层不跳新建页；首条消息 onSessionCreated 拿真实 id——同目录立即绑当前页签
+>      （pendingBind 挂起补绑机关整体删除），跨目录仅驻留展示（dockPinnedSession，
+>      workspaceKey 归属限制绑定语义）。④ 视图机三态：draft（chip 行显示目标目录+返回）
+>      / chat（dockDisplaySession=绑定∪驻留，scope 跟随会话 workspace）/ picker。
+>      handleStartDraftInWorkspace 穿线方案随内联方案废弃（未合入）。坑：跨目录 hint
+>      文案不能承诺绑定（首版误写，已按 dockDirTargetIsCurrent 分流两条文案）。
 
 ## 背景与问题
 

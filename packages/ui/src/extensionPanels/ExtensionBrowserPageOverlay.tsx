@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   BookmarkIcon,
+  CheckIcon,
+  ChevronDownIcon,
   DownloadIcon,
   FileCodeIcon,
   FolderIcon,
   HistoryIcon,
   Link2Icon,
+  ListIcon,
   MoreHorizontalIcon,
   PenLineIcon,
   PlusIcon,
@@ -82,11 +86,22 @@ import { useWorkspaceShellZCodeState } from "@/app-shell/useWorkspaceShellZCodeS
 import { useWorkspaceSessionsIndexItems } from "@/v4/useWorkspaceSessionsIndexItems.js";
 import { useGlobalTaskList } from "@/hooks/useGlobalTaskList.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
-import { isWorkspaceTab, type WorkspaceTabState } from "@/store/tabStore.js";
+import { isWorkspaceReadOnly, isWorkspaceTab, type WorkspaceTabState } from "@/store/tabStore.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { useWorkbenchGroupStore } from "@/v4/workbenchGroupStore.js";
 import { usePaneLayoutStore } from "@/v4/paneLayoutStore.js";
 import { useBrowserTabBindingStore } from "@/browser-use/browserTabBindingStore.js";
+import { SessionPane } from "@/v4/SessionPane.js";
+import { V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
+
+// 坞内 composer 收缩样式（草稿/对话两视图共用，用户反馈 2026-12-10）：浏览器绑定
+// 气泡在坞里无意义（坞即绑定入口）；状态胶囊只留图标+计数；常驻 Skill 触发器在
+// size-7 按钮里 nowrap 文字裁出毛边，直接隐藏文字。
+const DOCK_CHAT_COMPACT_CLASS = [
+  "[&_[data-testid='browser-binding-capsule']]:hidden",
+  "[&_[data-capsule-label]]:hidden",
+  "[&_[data-testid='v4-composer-pinned-skill-entry']_span]:hidden",
+].join(" ");
 
 /** 书签栏溢出折叠：末尾「⋯」按钮占位宽度（量宽时预留）。 */
 const BOOKMARK_OVERFLOW_BTN_RESERVE = 30;
@@ -536,15 +551,60 @@ export function ExtensionBrowserPageOverlay({
   const bindingByTab = useBrowserTabBindingStore((state) =>
     bindWorkspaceKey ? state.byWorkspace[bindWorkspaceKey] : undefined,
   );
-  const [bindDialogOpen, setBindDialogOpen] = useState(false);
+  // 会话坞（IDEA AI 工具窗形态，用户拍板 2026-12-09）：浏览器视口右侧的常驻会话面板，
+  // 选已有会话 / 新建会话并绑定 / 对话本体（L3）。原「绑定会话」弹窗已并入坞（弹窗是
+  // 坞的真子集，用户拍板：合并）。默认展开——「点开浏览器右边就有」（反馈：收起等于
+  // 不存在）；浮层隐藏不清状态，关掉再打开保持上次的开关。
+  const [sessionDockOpen, setSessionDockOpen] = useState(true);
+  // 坞宽拖拽（用户反馈 2026-12-10：左边界可拖）：280–640px，localStorage 记忆。
+  // 拖拽用 pointer capture——光标拖进 webview 区域时事件仍回传把手，不因 guest 截获而断流。
+  const DOCK_WIDTH_KEY = "zcode.browser-dock-width.v1";
+  const clampDockWidth = (value: number) => Math.min(640, Math.max(280, Math.round(value)));
+  const [dockWidth, setDockWidth] = useState(() => {
+    try {
+      const stored = Number(window.localStorage.getItem(DOCK_WIDTH_KEY));
+      if (Number.isFinite(stored) && stored > 0) return clampDockWidth(stored);
+    } catch {
+      // localStorage 不可用（隐私模式等）：回退默认宽度。
+    }
+    return 384;
+  });
+  const dockWidthRef = useRef(dockWidth);
+  dockWidthRef.current = dockWidth;
+  const dockResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const handleDockResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dockResizeRef.current = { startX: event.clientX, startWidth: dockWidthRef.current };
+  };
+  const handleDockResizeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = dockResizeRef.current;
+    if (!state) return;
+    setDockWidth(clampDockWidth(state.startWidth + (state.startX - event.clientX)));
+  };
+  const handleDockResizeEnd = () => {
+    if (!dockResizeRef.current) return;
+    dockResizeRef.current = null;
+    try {
+      window.localStorage.setItem(DOCK_WIDTH_KEY, String(dockWidthRef.current));
+    } catch {
+      // 尽力而为：宽度记忆失败不影响拖拽本身。
+    }
+  };
+  // 坞视图：绑定会话 → 对话本体（L3，SessionPane pane 形态嵌入）；切回列表由头部按钮控制。
+  // 解绑后自动回落列表。dockPickerOpen 只在「已绑定还想换一个」时为 true。
+  const [dockPickerOpen, setDockPickerOpen] = useState(false);
   const activeTabBinding = activeTabId ? (bindingByTab?.[activeTabId] ?? null) : null;
-  // 「新建会话并绑定」的挂起态：startDraft 后 activeTaskId 为 null，首条消息创建真实
-  // 会话时才出现 sessionId——届时自动补绑。fromSessionId 防误绑（发起前已有的会话 id），
-  // armedAt 供补绑时校验"确实是新建的会话"（用户中途点开旧会话则放弃）。
-  const pendingBindRef = useRef<{
-    tabId: string;
-    fromSessionId: string | null;
-    armedAt: number;
+  // 坞内新建（用户拍板 2026-12-10「点了就新建会话就得了，别跳新建界面」）：dockDraftActive
+  // 时坞内直接渲染 SessionPane 草稿态（sessionId=null，与主区新建同款），首条消息发出即建
+  // 会话；onSessionCreated 拿到真实 id：同目录 → 立即绑当前页签（不再需要挂起补绑机关）；
+  // 跨目录 → 仅驻留展示——页签 attach 的 workspaceKey 属于本 workspace，跨目录会话
+  // claim 不到页签，绑定语义限同目录。
+  const [dockDraftActive, setDockDraftActive] = useState(false);
+  const [dockPinnedSession, setDockPinnedSession] = useState<{
+    sessionId: string;
+    workspacePath: string;
+    workspaceIdentity?: string;
   } | null>(null);
   const sessionsIndex = useWorkspaceSessionsIndexItems(
     useMemo(
@@ -573,14 +633,14 @@ export function ExtensionBrowserPageOverlay({
     );
   });
   const bindListWorkspaceTabs = useMemo(
-    () => (bindDialogOpen && bindWorkspaceTab ? [bindWorkspaceTab] : []),
-    [bindDialogOpen, bindWorkspaceTab],
+    () => (sessionDockOpen && bindWorkspaceTab ? [bindWorkspaceTab] : []),
+    [sessionDockOpen, bindWorkspaceTab],
   );
   const searchedTaskList = useGlobalTaskList({
     kind: "active",
     workspaceTabs: bindListWorkspaceTabs,
     sortBy: "updated",
-    searchQuery: bindDialogOpen ? sessionFilter.trim() : "",
+    searchQuery: sessionDockOpen ? sessionFilter.trim() : "",
     expanded: false,
     collapsedLimit: 30,
   });
@@ -594,6 +654,73 @@ export function ExtensionBrowserPageOverlay({
       snippet: task.searchSnippets?.[0] ?? task.searchSnippet ?? null,
     }));
   }, [sessionFilter, sessionItems, searchedTaskList.items]);
+  // 坞内对话（L3，用户拍板 2026-12-09「绑定完了呢？我需要上下文，我需要在这个侧滑
+  // 窗口中与 AI 对话」）：与 SelectionSideChatPane / SubagentSessionSidePane 同款——
+  // V4PaneConversationProvider 按 workspace scope 隔离会话上下文，SessionPane 以
+  // pane 形态嵌入（paneId 固定，sessionId 换绑原地切换，与主区同款不重挂）。
+  // 绑定会话的对话直接在浏览器旁读写；对话里的链接 onOpenBrowserUrl 落回浏览器页签。
+  // 工作目录标识（用户反馈 2026-12-10：坞里没有任何地方显示当前工作目录）：本地路径取
+  // 末段，带身份（远程等）优先展示身份；完整路径放 tooltip。列表、新建按钮、头部共用。
+  const dockDirLabel = useMemo(() => {
+    if (workspaceIdentity?.trim()) return workspaceIdentity.trim();
+    if (!workspacePath) return null;
+    const segments = workspacePath.split(/[\\/]/).filter(Boolean);
+    return segments.at(-1) ?? workspacePath;
+  }, [workspaceIdentity, workspacePath]);
+  // 目录可选（用户拍板 2026-12-10「选目录再新建」）：目标目录默认当前 workspace，chip
+  // 下拉可切到任一已打开的 workspace tab。跨目录新建 = App 的 handleStartDraftInWorkspace
+  // （切 workspace + 草稿 + provider 继承），**不做绑定**——页签 attach 的 workspaceKey
+  // 归属本 workspace，跨目录会话 claim 不到页签（绑定语义限同目录）。
+  const workspaceTabs = useTabStore((state) => state.tabs);
+  const dockWorkspaceOptions = useMemo(() => workspaceTabs.filter(isWorkspaceTab), [workspaceTabs]);
+  const [dockDirTarget, setDockDirTarget] = useState<{
+    workspacePath: string;
+    workspaceIdentity?: string;
+  } | null>(null);
+  const dockDirTargetIsCurrent =
+    !dockDirTarget ||
+    (dockDirTarget.workspacePath === workspacePath &&
+      (dockDirTarget.workspaceIdentity ?? undefined) === (workspaceIdentity ?? undefined));
+  const resolveWorkspaceDirLabel = useCallback(
+    (path: string, identity?: string) => {
+      if (identity?.trim()) return identity.trim();
+      const segments = path.split(/[\\/]/).filter(Boolean);
+      return segments.at(-1) ?? path;
+    },
+    [],
+  );
+  const dockDirTargetLabel = useMemo(
+    () =>
+      dockDirTarget
+        ? resolveWorkspaceDirLabel(dockDirTarget.workspacePath, dockDirTarget.workspaceIdentity)
+        : dockDirLabel,
+    [dockDirLabel, dockDirTarget, resolveWorkspaceDirLabel],
+  );
+  // 坞内新建/驻留会话的 scope 推导：优先 dockDirTarget（chip 可选目录），回退当前 workspace。
+  const dockDraftScope = useMemo(() => {
+    const target = dockDirTarget;
+    if (target) {
+      return {
+        workspacePath: target.workspacePath,
+        ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+      };
+    }
+    return {
+      workspacePath: workspacePath ?? "",
+      ...(workspaceIdentity ? { workspaceIdentity } : {}),
+    };
+  }, [dockDirTarget, workspaceIdentity, workspacePath]);
+  // 坞当前展示的会话：绑定会话优先（同目录），否则驻留的跨目录会话。
+  const dockDisplaySession = useMemo(() => {
+    if (activeTabBinding?.sessionId) {
+      return {
+        sessionId: activeTabBinding.sessionId,
+        workspacePath: workspacePath ?? "",
+        workspaceIdentity,
+      };
+    }
+    return dockPinnedSession;
+  }, [activeTabBinding, dockPinnedSession, workspaceIdentity, workspacePath]);
   // ── 书签栏（U3-19 Chrome 语义）：左端入口菜单 + 根层平铺；文件夹下拉、条目右键、导入。
   const [bookmarkFolderDialog, setBookmarkFolderDialog] = useState<{
     mode: "new-folder" | "rename";
@@ -883,10 +1010,10 @@ export function ExtensionBrowserPageOverlay({
   const mountedPanel = shown ?? residentPanel;
   // keep-alive 陷阱：浮层 hidden 时 React 树仍存活，Radix portal 的弹窗照样渲染在
   // document.body 上——用户在 A 工作区开过弹窗再切走，会残留一个看不见拥有者的
-  // "幽灵弹窗"，与 B 工作区新开的弹窗叠出"多出来一块"。隐藏即收起全部浮层弹窗。
+  // "幽灵弹窗"，与 B 工作区新开的弹窗叠出"多出来一块"。隐藏即收起全部浮层弹窗；
+  // 会话坞不清——它是面板形态不是弹窗，关掉浏览器再打开保持上次的开关。
   useEffect(() => {
     if (shown) return;
-    setBindDialogOpen(false);
     setBookmarkFolderDialog(null);
     setSessionFilter("");
   }, [shown]);
@@ -951,6 +1078,34 @@ export function ExtensionBrowserPageOverlay({
     },
     [closeBrowserTabOnMain],
   );
+  // 坞「新建」执行器（用户拍板 2026-12-10「点了就新建会话就得了，别跳新建界面」）：
+  // 切坞内草稿视图——不关浮层、不跳新建页，SessionPane 草稿态直接在坞里出输入框。
+  const handleDockNewSession = useCallback(() => {
+    setDockPickerOpen(false);
+    setDockDraftActive(true);
+  }, []);
+  // 草稿首发建会话：同目录 → 立即绑当前页签（真实 id 直接绑，挂起补绑机关已废）；
+  // 跨目录 → 驻留展示（不可绑），对话继续在坞内，会话落在目标 workspace。
+  const handleDockSessionCreated = useCallback(
+    (sessionId: string) => {
+      const target = dockDirTarget;
+      const sameDir =
+        !target ||
+        (target.workspacePath === workspacePath &&
+          (target.workspaceIdentity ?? undefined) === (workspaceIdentity ?? undefined));
+      setDockDraftActive(false);
+      if (sameDir && activeTabId) {
+        handleBindSession(activeTabId, sessionId);
+      } else {
+        setDockPinnedSession({
+          sessionId,
+          workspacePath: target?.workspacePath ?? workspacePath ?? "",
+          ...(target?.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
+        });
+      }
+    },
+    [activeTabId, dockDirTarget, handleBindSession, workspaceIdentity, workspacePath],
+  );
   // 页签关闭 / 面板重置后清理孤儿绑定条目（绑定 store 按 tabId 记账，浮层只认现存页签）。
   useEffect(() => {
     if (!bindWorkspaceKey) return;
@@ -958,18 +1113,6 @@ export function ExtensionBrowserPageOverlay({
       .getState()
       .pruneTabs(bindWorkspaceKey, new Set(tabs.map((tab) => tab.id)));
   }, [bindWorkspaceKey, tabs]);
-  // 挂起的「新建会话并绑定」：activeTaskId 从 null 出现（或从发起前的会话切走）即补绑。
-  // 防误绑：只补绑"新建出来的会话"——sessions index 里 createdAt 必须晚于挂起时刻
-  // （2s 容差），用户中途点开旧会话（createdAt 更早）视为放弃不绑。索引未跟上时放行，
-  // 标题随后由 resolveSessionTitle 实时补齐。
-  useEffect(() => {
-    const pending = pendingBindRef.current;
-    if (!pending || !activeSessionId || activeSessionId === pending.fromSessionId) return;
-    pendingBindRef.current = null;
-    const task = sessionItems.find((item) => item.taskId === activeSessionId);
-    if (task && task.createdAt < pending.armedAt - 2000) return;
-    handleBindSession(pending.tabId, activeSessionId, task?.title);
-  }, [activeSessionId, handleBindSession, sessionItems]);
 
   const pluginService: IPluginManagementService =
     targetServiceResolution.services.pluginManagementService;
@@ -1139,21 +1282,20 @@ export function ExtensionBrowserPageOverlay({
         >
           <StarIcon className="size-4" fill={isCurrentPageBookmarked ? "currentColor" : "none"} aria-hidden="true" />
         </Button>
-        {/* 绑定会话（用户显式授权）：绑定会话可发现并接管此页签；已绑定时高亮。
-            空白页签同样可绑——AI 接管后可以先导航再操作，不设 surfaceUrl 门控。 */}
+        {/* 会话坞开关（合并自原「绑定会话」弹窗入口，用户拍板 2026-12-09：坞是
+            绑定+对话的超集，弹窗已删）：开坞选会话/新建/绑定/对话。 */}
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={intl.formatMessage({
-            id: activeTabBinding?.sessionId ? "browser.unbindSession" : "browser.bindSession",
-          })}
+          aria-label={intl.formatMessage({ id: "browser.dockTitle" })}
+          title={intl.formatMessage({ id: "browser.dockToggle" })}
           data-testid="extension-browser-session-bind"
           className={cn(
             "m-auto mr-1 shrink-0 hover:bg-surface-hover [app-region:no-drag]",
-            activeTabBinding?.sessionId && "bg-surface-hover text-primary",
+            sessionDockOpen && "bg-surface-hover text-primary",
           )}
-          onClick={() => setBindDialogOpen(true)}
+          onClick={() => setSessionDockOpen((open) => !open)}
         >
           <Link2Icon className="size-4" aria-hidden="true" />
         </Button>
@@ -1394,6 +1536,9 @@ export function ExtensionBrowserPageOverlay({
           ) : null}
         </div>
       ) : null}
+      {/* 会话坞行（IDEA AI 工具窗形态，用户拍板 2026-12-09）：视口区右侧并排常驻会话面板
+          ——选已有会话即绑定到激活页签 / 新建会话并绑定；坞作用于激活页签，不随选择关闭。 */}
+      <div className="flex min-h-0 min-w-0 flex-1">
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {tabs.map((tab) => (
           <BrowserSurfaceViewport
@@ -1668,6 +1813,343 @@ export function ExtensionBrowserPageOverlay({
           )}
         </div>
       </div>
+      {sessionDockOpen ? (
+        <aside
+          data-testid="extension-browser-session-dock"
+          className="relative flex min-w-0 shrink-0 flex-col border-l border-border bg-background"
+          style={{ width: dockWidth }}
+        >
+          {/* 左边界拖拽把手（用户反馈 2026-12-10）：横向拖动调整坞宽，localStorage 记忆。
+              pointer capture 保证光标拖进 webview 区域时事件仍回传把手。 */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={intl.formatMessage({ id: "browser.dockResize" })}
+            data-testid="extension-browser-dock-resizer"
+            className="absolute inset-y-0 -left-1.5 z-30 w-3 cursor-col-resize"
+            onPointerDown={handleDockResizeStart}
+            onPointerMove={handleDockResizeMove}
+            onPointerUp={handleDockResizeEnd}
+            onPointerCancel={handleDockResizeEnd}
+          />
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-ui-caption font-medium">
+                {intl.formatMessage({ id: "browser.dockTitle" })}
+              </span>
+              {/* 工作目录选择器（用户拍板：选目录再新建）：下拉列出已打开的 workspace tab，
+                  只读目录禁选；tooltip 为目标全路径。选择只改目标，点新建按钮才执行。 */}
+              {dockDirLabel ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex min-w-0 items-center gap-1 rounded bg-surface px-1.5 py-0.5 text-ui-caption text-foreground-subtle hover:bg-surface-hover"
+                      title={
+                        dockDirTarget
+                          ? `${dockDirTarget.workspaceIdentity ?? dockDirTarget.workspacePath}（${dockDirTarget.workspacePath}）`
+                          : workspaceIdentity?.trim()
+                            ? `${workspaceIdentity}（${workspacePath}）`
+                            : workspacePath
+                      }
+                      data-testid="extension-browser-dock-dir"
+                    >
+                      <FolderIcon className="size-3 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{dockDirTargetLabel}</span>
+                      <ChevronDownIcon className="size-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-64">
+                    {dockWorkspaceOptions.map((tab) => {
+                      const label = resolveWorkspaceDirLabel(
+                        tab.workspacePath,
+                        tab.workspaceIdentity,
+                      );
+                      const readOnly = isWorkspaceReadOnly(
+                        { tabs: workspaceTabs },
+                        tab.workspacePath,
+                        tab.workspaceIdentity,
+                      );
+                      const selected = dockDirTarget
+                        ? dockDirTarget.workspacePath === tab.workspacePath &&
+                          (dockDirTarget.workspaceIdentity ?? undefined) ===
+                            (tab.workspaceIdentity ?? undefined)
+                        : tab.workspacePath === workspacePath &&
+                          (tab.workspaceIdentity ?? undefined) === (workspaceIdentity ?? undefined);
+                      return (
+                        <DropdownMenuItem
+                          key={`${tab.workspacePath}::${tab.workspaceIdentity ?? ""}`}
+                          disabled={readOnly}
+                          data-testid="extension-browser-dock-dir-option"
+                          onSelect={() =>
+                            setDockDirTarget({
+                              workspacePath: tab.workspacePath,
+                              ...(tab.workspaceIdentity
+                                ? { workspaceIdentity: tab.workspaceIdentity }
+                                : {}),
+                            })
+                          }
+                        >
+                          <FolderIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 flex-1 truncate" title={tab.workspacePath}>
+                            {label}
+                          </span>
+                          {selected ? (
+                            <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                          ) : null}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              aria-label={intl.formatMessage({ id: "common.close" })}
+              title={intl.formatMessage({ id: "common.close" })}
+              data-testid="extension-browser-session-dock-close"
+              className="shrink-0 rounded p-1 text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
+              onClick={() => setSessionDockOpen(false)}
+            >
+              <XIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          {/* 页签态行：草稿中显示目标目录 + 返回；绑定中显示实时标题（可解绑/切列表）；未绑定给引导。 */}
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+            {dockDraftActive ? (
+              <>
+                <span
+                  className="min-w-0 flex-1 truncate text-ui-caption"
+                  data-testid="extension-browser-dock-draft-hint"
+                >
+                  {intl.formatMessage(
+                    {
+                      id: dockDirTargetIsCurrent
+                        ? "browser.dockDraftHint"
+                        : "browser.dockDraftHintPlain",
+                    },
+                    { dir: dockDirTargetLabel ?? "" },
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="shrink-0 rounded px-2 py-1 text-ui-caption text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
+                  data-testid="extension-browser-dock-draft-back"
+                  onClick={() => setDockDraftActive(false)}
+                >
+                  {intl.formatMessage({ id: "browser.dockDraftBack" })}
+                </button>
+              </>
+            ) : activeTabBinding?.sessionId ? (
+              <>
+                <span
+                  className="min-w-0 flex-1 truncate text-ui-caption text-primary"
+                  data-testid="extension-browser-dock-bound"
+                >
+                  {intl.formatMessage(
+                    { id: "browser.boundTo" },
+                    {
+                      title:
+                        resolveSessionTitle(activeTabBinding.sessionId) ??
+                        activeTabBinding.title ??
+                        intl.formatMessage({ id: "browser.bindSessionUntitled" }),
+                    },
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="shrink-0 rounded p-1 text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
+                  aria-label={intl.formatMessage({ id: "browser.dockSwitch" })}
+                  title={intl.formatMessage({ id: "browser.dockSwitch" })}
+                  data-testid="extension-browser-dock-switch"
+                  onClick={() => setDockPickerOpen((open) => !open)}
+                >
+                  <ListIcon className="size-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="shrink-0 rounded p-1 text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
+                  aria-label={intl.formatMessage({ id: "browser.unbindSession" })}
+                  title={intl.formatMessage({ id: "browser.unbindSession" })}
+                  data-testid="extension-browser-dock-unbind"
+                  onClick={() => {
+                    if (!activeTabId) return;
+                    handleBindSession(activeTabId, null);
+                  }}
+                >
+                  <Link2Icon className="size-3.5" aria-hidden="true" />
+                </button>
+              </>
+            ) : (
+              <span
+                className="min-w-0 flex-1 truncate text-ui-caption text-foreground-subtle"
+                data-testid="extension-browser-dock-unbound"
+              >
+                {intl.formatMessage({ id: "browser.dockUnbound" })}
+              </span>
+            )}
+          </div>
+          {dockDraftActive ? (
+            // 坞内草稿（用户拍板「点了就新建会话就得了，别跳新建界面」）：SessionPane
+            // 草稿态直接在坞里出输入框，首条消息发出 onSessionCreated 即建会话。
+            <div
+              className={cn("min-h-0 flex-1", DOCK_CHAT_COMPACT_CLASS)}
+              data-testid="extension-browser-dock-draft"
+            >
+              <V4PaneConversationProvider scope={dockDraftScope}>
+                <SessionPane
+                  paneId="browser-session-dock"
+                  sessionId={null}
+                  openTrigger="pane"
+                  focused={Boolean(shown)}
+                  telemetryVisible={false}
+                  workspacePath={dockDraftScope.workspacePath}
+                  workspaceIdentity={dockDraftScope.workspaceIdentity || undefined}
+                  remoteSessionId={remoteSessionId}
+                  onSessionCreated={handleDockSessionCreated}
+                  onOpenBrowserUrl={handleBrowserOpenInNewTab}
+                />
+              </V4PaneConversationProvider>
+            </div>
+          ) : dockDisplaySession?.workspacePath && !dockPickerOpen ? (
+            // 对话本体（L3）：绑定会话（或驻留的跨目录会话）的完整对话嵌进坞内；
+            // 换绑原地切换 sessionId，scope 跟随会话所属 workspace。
+            <div
+              className={cn("min-h-0 flex-1", DOCK_CHAT_COMPACT_CLASS)}
+              data-testid="extension-browser-dock-chat"
+            >
+              <V4PaneConversationProvider
+                scope={{
+                  workspacePath: dockDisplaySession.workspacePath,
+                  ...(dockDisplaySession.workspaceIdentity
+                    ? { workspaceIdentity: dockDisplaySession.workspaceIdentity }
+                    : {}),
+                }}
+              >
+                <SessionPane
+                  paneId="browser-session-dock"
+                  sessionId={dockDisplaySession.sessionId}
+                  openTrigger="pane"
+                  focused={Boolean(shown)}
+                  telemetryVisible={false}
+                  workspacePath={dockDisplaySession.workspacePath}
+                  workspaceIdentity={dockDisplaySession.workspaceIdentity || undefined}
+                  remoteSessionId={remoteSessionId}
+                  onOpenBrowserUrl={handleBrowserOpenInNewTab}
+                />
+              </V4PaneConversationProvider>
+            </div>
+          ) : (
+            <>
+          <div className="shrink-0 p-2 pb-1">
+            <Input
+              value={sessionFilter}
+              onChange={(event) => setSessionFilter(event.target.value)}
+              placeholder={intl.formatMessage({ id: "browser.bindSearchPlaceholder" })}
+              data-testid="extension-browser-dock-search"
+              className="h-8"
+            />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-1" data-testid="extension-browser-dock-list">
+            {/* 「绑定当前会话」一键入口（自弹窗并入）：激活会话未绑在本页签时置顶可用。 */}
+            {activeSessionId && (activeTabBinding?.sessionId ?? null) !== activeSessionId ? (
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-ui-caption text-primary hover:bg-surface-hover"
+                data-testid="extension-browser-dock-bind-current"
+                onClick={() => {
+                  if (!activeTabId || !activeSessionId) return;
+                  handleBindSession(
+                    activeTabId,
+                    activeSessionId,
+                    resolveSessionTitle(activeSessionId) ?? undefined,
+                  );
+                  setDockPickerOpen(false);
+                }}
+              >
+                <Link2Icon className="size-3 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">
+                  {intl.formatMessage(
+                    { id: "browser.bindCurrentSessionTitle" },
+                    {
+                      title:
+                        resolveSessionTitle(activeSessionId) ??
+                        intl.formatMessage({ id: "browser.bindSessionUntitled" }),
+                    },
+                  )}
+                </span>
+              </button>
+            ) : null}
+            {bindSessionRows.length === 0 ? (
+              <div className="px-2 py-3 text-ui-caption text-foreground-subtle">
+                {intl.formatMessage({
+                  id: sessionFilter.trim()
+                    ? "browser.bindSessionNoMatch"
+                    : "browser.bindSessionEmpty",
+                })}
+              </div>
+            ) : (
+              bindSessionRows.map((task) => {
+                const bound = (activeTabBinding?.sessionId ?? null) === task.taskId;
+                return (
+                  <button
+                    key={task.taskId}
+                    type="button"
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-ui-caption hover:bg-surface-hover",
+                      bound && "text-primary",
+                    )}
+                    data-testid="extension-browser-dock-row"
+                    onClick={() => {
+                      if (!activeTabId) return;
+                      handleBindSession(activeTabId, task.taskId, task.title);
+                      setDockPickerOpen(false);
+                    }}
+                  >
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="min-w-0 flex-1 truncate">{task.title || task.taskId}</span>
+                      {task.snippet ? (
+                        <span className="min-w-0 flex-1 truncate text-foreground-subtle/80">
+                          {task.snippet}
+                        </span>
+                      ) : null}
+                    </span>
+                    {bound ? <Link2Icon className="size-3 shrink-0" aria-hidden="true" /> : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="shrink-0 border-t border-border p-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full justify-start"
+              data-testid="extension-browser-dock-new"
+              onClick={handleDockNewSession}
+            >
+              <PlusIcon className="size-4" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate text-left">
+                {dockDirTargetIsCurrent
+                  ? dockDirTargetLabel
+                    ? intl.formatMessage(
+                        { id: "browser.dockNewSessionDir" },
+                        { dir: dockDirTargetLabel },
+                      )
+                    : intl.formatMessage({ id: "browser.bindNewSession" })
+                  : intl.formatMessage(
+                      { id: "browser.dockNewSessionPlain" },
+                      { dir: dockDirTargetLabel ?? "" },
+                    )}
+              </span>
+            </Button>
+          </div>
+            </>
+          )}
+        </aside>
+      ) : null}
+      </div>
       {/* 书签文件夹命名（新建 / 重命名共用一个轻量对话框）；hidden file input 承载导入。 */}
       <Dialog
         open={Boolean(shown) && bookmarkFolderDialog !== null}
@@ -1720,159 +2202,6 @@ export function ExtensionBrowserPageOverlay({
         className="hidden"
         onChange={(event) => void handleBookmarkFilePicked(event)}
       />
-      {/* 绑定会话弹窗：作用于激活页签——当前会话一键绑 / 从 workspace 会话列表挑 /
-          新建会话（startDraft 后首条消息创建会话时自动补绑）。
-          [&>*]:min-w-0：grid 容器的 item 默认 min-width:auto，「绑定当前会话：<长标题>」
-          这类不可断行内容会把隐式轨道撑到比卡片还宽，整体右侧溢出（"多出来一块"）。 */}
-      <Dialog open={Boolean(shown) && bindDialogOpen} onOpenChange={setBindDialogOpen}>
-        <DialogContent className="sm:max-w-md [&>*]:min-w-0" data-testid="extension-browser-bind-dialog">
-          <DialogHeader>
-            <DialogTitle>{intl.formatMessage({ id: "browser.bindSessionTitle" })}</DialogTitle>
-          </DialogHeader>
-          <p className="text-ui-caption text-foreground-subtle">
-            {intl.formatMessage({ id: "browser.bindSessionHint" })}
-          </p>
-          {activeTabBinding?.sessionId ? (
-            <div className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
-              <span className="min-w-0 flex-1 truncate text-ui-caption">
-                {intl.formatMessage(
-                  { id: "browser.boundTo" },
-                  {
-                    title:
-                      (activeTabBinding?.sessionId
-                        ? resolveSessionTitle(activeTabBinding.sessionId)
-                        : null) ??
-                      activeTabBinding?.title ??
-                      intl.formatMessage({ id: "browser.bindSessionUntitled" }),
-                  },
-                )}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="extension-browser-bind-unbind"
-                onClick={() => {
-                  if (!activeTabId) return;
-                  handleBindSession(activeTabId, null);
-                }}
-              >
-                {intl.formatMessage({ id: "browser.unbindSession" })}
-              </Button>
-            </div>
-          ) : null}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-ui-caption font-medium">
-              {intl.formatMessage({ id: "browser.bindCurrentSection" })}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              className="justify-start"
-              data-testid="extension-browser-bind-current"
-              disabled={
-                !activeSessionId || (activeTabBinding?.sessionId ?? null) === activeSessionId
-              }
-              onClick={() => {
-                if (!activeTabId || !activeSessionId) return;
-                handleBindSession(
-                  activeTabId,
-                  activeSessionId,
-                  resolveSessionTitle(activeSessionId) ?? undefined,
-                );
-                setBindDialogOpen(false);
-              }}
-            >
-              <span className="min-w-0 flex-1 truncate text-left">
-                {activeSessionId
-                  ? intl.formatMessage(
-                      { id: "browser.bindCurrentSessionTitle" },
-                      {
-                        title:
-                          resolveSessionTitle(activeSessionId) ??
-                          intl.formatMessage({ id: "browser.bindSessionUntitled" }),
-                      },
-                    )
-                  : intl.formatMessage({ id: "browser.bindNoActiveSession" })}
-              </span>
-            </Button>
-          </div>
-          <div className="flex min-h-0 flex-col gap-1.5">
-            <span className="text-ui-caption font-medium">
-              {intl.formatMessage({ id: "browser.bindPickSection" })}
-            </span>
-            <Input
-              value={sessionFilter}
-              onChange={(event) => setSessionFilter(event.target.value)}
-              placeholder={intl.formatMessage({ id: "browser.bindSearchPlaceholder" })}
-              data-testid="extension-browser-bind-search"
-              className="h-8"
-            />
-            <div className="max-h-48 overflow-y-auto rounded-md border border-border">
-              {bindSessionRows.length === 0 ? (
-                <div className="px-3 py-3 text-ui-caption text-foreground-subtle">
-                  {intl.formatMessage({
-                    id: sessionFilter.trim() ? "browser.bindSessionNoMatch" : "browser.bindSessionEmpty",
-                  })}
-                </div>
-              ) : (
-                bindSessionRows.map((task) => {
-                  const bound = (activeTabBinding?.sessionId ?? null) === task.taskId;
-                  return (
-                    <button
-                      key={task.taskId}
-                      type="button"
-                      className={cn(
-                        "flex w-full items-center gap-2 px-3 py-1.5 text-left text-ui-caption hover:bg-surface-hover",
-                        bound && "text-primary",
-                      )}
-                      onClick={() => {
-                        if (!activeTabId) return;
-                        handleBindSession(activeTabId, task.taskId, task.title);
-                        setBindDialogOpen(false);
-                      }}
-                    >
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="min-w-0 flex-1 truncate">{task.title || task.taskId}</span>
-                        {task.snippet ? (
-                          <span className="min-w-0 flex-1 truncate text-foreground-subtle/80">
-                            {task.snippet}
-                          </span>
-                        ) : null}
-                      </span>
-                      {bound ? <Link2Icon className="size-3 shrink-0" aria-hidden="true" /> : null}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              data-testid="extension-browser-bind-new"
-              onClick={() => {
-                if (!activeTabId || !workspacePath) return;
-                pendingBindRef.current = {
-                  tabId: activeTabId,
-                  fromSessionId: activeSessionId,
-                  armedAt: Date.now(),
-                };
-                // 与侧栏「新建任务」同款动线：先退出 workbench 分组、回到主 pane，再进草稿态。
-                useWorkbenchGroupStore.getState().deactivateActiveGroup();
-                usePaneLayoutStore.getState().resetToPrimaryPane();
-                useZCodeSessionStore
-                  .getState()
-                  .startDraft(workspacePath, undefined, workspaceIdentity ?? undefined);
-                setBindDialogOpen(false);
-              }}
-            >
-              {intl.formatMessage({ id: "browser.bindNewSession" })}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
