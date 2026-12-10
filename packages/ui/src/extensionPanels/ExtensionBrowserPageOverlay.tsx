@@ -90,7 +90,7 @@ import { isWorkspaceReadOnly, isWorkspaceTab, type WorkspaceTabState } from "@/s
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { useWorkbenchGroupStore } from "@/v4/workbenchGroupStore.js";
 import { usePaneLayoutStore } from "@/v4/paneLayoutStore.js";
-import { useBrowserTabBindingStore } from "@/browser-use/browserTabBindingStore.js";
+import { useBrowserPanelBindingStore } from "@/browser-use/browserTabBindingStore.js";
 import { SessionPane } from "@/v4/SessionPane.js";
 import { V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
 
@@ -542,13 +542,14 @@ export function ExtensionBrowserPageOverlay({
   // 从 URL 导入（U3-19）：渲染器 fetch 受 CSP/CORS 限制，正文经 main 代取（userscriptFetchUrl）。
   const platform = usePlatform();
   const requestConfirmation = useConfirmDialog();
-  // ── 页签↔会话绑定（用户显式授权）：绑定后 attach 冻结 owner.sessionId，绑定会话可
-  // 经 browser.user.openTabs() 发现并 claimTab 接管该页签。workspaceKey 与 attach 载荷
-  // 口径一致（UnifiedBrowserView 内部同公式）；bindingByTab 按引用稳定，渲染循环直接取。
+  // ── 会话↔浏览器面板绑定（用户显式授权；面板级，2026-12-10 起）：绑定后每个 guest 的
+  // attach 都冻结 owner.sessionId，绑定会话可经 browser.user.openTabs() 发现面板全部
+  // 页签并 claimTab 接管。workspaceKey 与 attach 载荷口径一致（UnifiedBrowserView 内部
+  // 同公式）；panelBinding 按引用稳定，渲染循环直接取。
   const bindWorkspaceKey = workspaceIdentity?.trim() || workspacePath;
   const { workspaceShellZCodeState } = useWorkspaceShellZCodeState(workspacePath ?? "", workspaceIdentity);
   const activeSessionId = workspaceShellZCodeState.activeTaskId;
-  const bindingByTab = useBrowserTabBindingStore((state) =>
+  const panelBinding = useBrowserPanelBindingStore((state) =>
     bindWorkspaceKey ? state.byWorkspace[bindWorkspaceKey] : undefined,
   );
   // 会话坞（IDEA AI 工具窗形态，用户拍板 2026-12-09）：浏览器视口右侧的常驻会话面板，
@@ -592,14 +593,12 @@ export function ExtensionBrowserPageOverlay({
     }
   };
   // 坞视图：绑定会话 → 对话本体（L3，SessionPane pane 形态嵌入）；切回列表由头部按钮控制。
-  // 解绑后自动回落列表。dockPickerOpen 只在「已绑定还想换一个」时为 true。
+  // dockPickerOpen 在「切换会话 / 未绑定选会话」时为 true。
   const [dockPickerOpen, setDockPickerOpen] = useState(false);
-  const activeTabBinding = activeTabId ? (bindingByTab?.[activeTabId] ?? null) : null;
   // 坞内新建（用户拍板 2026-12-10「点了就新建会话就得了，别跳新建界面」）：dockDraftActive
   // 时坞内直接渲染 SessionPane 草稿态（sessionId=null，与主区新建同款），首条消息发出即建
-  // 会话；onSessionCreated 拿到真实 id：同目录 → 立即绑当前页签（不再需要挂起补绑机关）；
-  // 跨目录 → 仅驻留展示——页签 attach 的 workspaceKey 属于本 workspace，跨目录会话
-  // claim 不到页签，绑定语义限同目录。
+  // 会话；onSessionCreated 拿到真实 id：面板级绑定 → 整个浏览器归会话；跨目录 → 仅驻留
+  // 展示——面板 attach 的 workspaceKey 属于本 workspace，跨目录会话 claim 不到页签。
   const [dockDraftActive, setDockDraftActive] = useState(false);
   const [dockPinnedSession, setDockPinnedSession] = useState<{
     sessionId: string;
@@ -710,17 +709,21 @@ export function ExtensionBrowserPageOverlay({
       ...(workspaceIdentity ? { workspaceIdentity } : {}),
     };
   }, [dockDirTarget, workspaceIdentity, workspacePath]);
-  // 坞当前展示的会话：绑定会话优先（同目录），否则驻留的跨目录会话。
+  // 坞当前展示的会话：面板绑定（会话 ↔ 浏览器，天然驻留——切页签、开关面板都不漂移）
+  // 之外，跨目录会话只能「驻留展示」不可绑（dockPinnedSession，最近动作优先）。
   const dockDisplaySession = useMemo(() => {
-    if (activeTabBinding?.sessionId) {
+    if (dockPinnedSession) {
+      return dockPinnedSession;
+    }
+    if (panelBinding?.sessionId) {
       return {
-        sessionId: activeTabBinding.sessionId,
+        sessionId: panelBinding.sessionId,
         workspacePath: workspacePath ?? "",
         workspaceIdentity,
       };
     }
-    return dockPinnedSession;
-  }, [activeTabBinding, dockPinnedSession, workspaceIdentity, workspacePath]);
+    return null;
+  }, [dockPinnedSession, panelBinding, workspaceIdentity, workspacePath]);
   // ── 书签栏（U3-19 Chrome 语义）：左端入口菜单 + 根层平铺；文件夹下拉、条目右键、导入。
   const [bookmarkFolderDialog, setBookmarkFolderDialog] = useState<{
     mode: "new-folder" | "rename";
@@ -1042,7 +1045,7 @@ export function ExtensionBrowserPageOverlay({
   const closeBrowserTabOnMain = useCallback(
     (tabId: string) => {
       if (!bindWorkspaceKey || !browserPanelKey || !platform.browserViewCloseTab) return;
-      const entry = useBrowserTabBindingStore.getState().byWorkspace[bindWorkspaceKey]?.[tabId];
+      const entry = useBrowserPanelBindingStore.getState().byWorkspace[bindWorkspaceKey];
       platform
         .browserViewCloseTab({
           tabId: browserSurfaceKey(browserPanelKey, tabId, entry?.gen ?? 0),
@@ -1056,17 +1059,22 @@ export function ExtensionBrowserPageOverlay({
     },
     [bindWorkspaceKey, browserPanelKey, platform, remoteSessionId],
   );
-  const handleBindSession = useCallback(
-    (tabId: string, sessionId: string | null, sessionTitle?: string) => {
+  // 面板级绑定（2026-12-10）：换绑/解绑影响面板全部页签——main 拒绝已 attach key 换
+  // 会话身份，所以先把每个存活页签的旧 key 显式 close 掉，再 gen++ 让全部 guest 换 key
+  // 重挂、attach 新会话身份。closeTab 校验 payload.sessionId 与 owner 一致，按当前绑定带。
+  const handleBindBrowser = useCallback(
+    (sessionId: string | null, sessionTitle?: string) => {
       if (!bindWorkspaceKey) return;
       const prev =
-        useBrowserTabBindingStore.getState().byWorkspace[bindWorkspaceKey]?.[tabId] ?? null;
+        useBrowserPanelBindingStore.getState().byWorkspace[bindWorkspaceKey] ?? null;
       if ((prev?.sessionId ?? null) === sessionId) return;
-      closeBrowserTabOnMain(tabId);
+      for (const tab of useExtensionBrowserSurfaceStore.getState().tabs) {
+        closeBrowserTabOnMain(tab.id);
+      }
       if (sessionId) {
-        useBrowserTabBindingStore.getState().bindTab(bindWorkspaceKey, tabId, sessionId, sessionTitle);
+        useBrowserPanelBindingStore.getState().bindBrowser(bindWorkspaceKey, sessionId, sessionTitle);
       } else {
-        useBrowserTabBindingStore.getState().unbindTab(bindWorkspaceKey, tabId);
+        useBrowserPanelBindingStore.getState().unbindBrowser(bindWorkspaceKey);
       }
     },
     [bindWorkspaceKey, closeBrowserTabOnMain],
@@ -1084,8 +1092,8 @@ export function ExtensionBrowserPageOverlay({
     setDockPickerOpen(false);
     setDockDraftActive(true);
   }, []);
-  // 草稿首发建会话：同目录 → 立即绑当前页签（真实 id 直接绑，挂起补绑机关已废）；
-  // 跨目录 → 驻留展示（不可绑），对话继续在坞内，会话落在目标 workspace。
+  // 草稿首发建会话：同目录 → 面板级绑定（整个浏览器归会话）；跨目录 → 驻留展示
+  // （不可绑），对话继续在坞内，会话落在目标 workspace。两条分支都改写坞的当前对话。
   const handleDockSessionCreated = useCallback(
     (sessionId: string) => {
       const target = dockDirTarget;
@@ -1094,8 +1102,9 @@ export function ExtensionBrowserPageOverlay({
         (target.workspacePath === workspacePath &&
           (target.workspaceIdentity ?? undefined) === (workspaceIdentity ?? undefined));
       setDockDraftActive(false);
-      if (sameDir && activeTabId) {
-        handleBindSession(activeTabId, sessionId);
+      if (sameDir) {
+        handleBindBrowser(sessionId);
+        setDockPinnedSession(null);
       } else {
         setDockPinnedSession({
           sessionId,
@@ -1104,15 +1113,8 @@ export function ExtensionBrowserPageOverlay({
         });
       }
     },
-    [activeTabId, dockDirTarget, handleBindSession, workspaceIdentity, workspacePath],
+    [dockDirTarget, handleBindBrowser, workspaceIdentity, workspacePath],
   );
-  // 页签关闭 / 面板重置后清理孤儿绑定条目（绑定 store 按 tabId 记账，浮层只认现存页签）。
-  useEffect(() => {
-    if (!bindWorkspaceKey) return;
-    useBrowserTabBindingStore
-      .getState()
-      .pruneTabs(bindWorkspaceKey, new Set(tabs.map((tab) => tab.id)));
-  }, [bindWorkspaceKey, tabs]);
 
   const pluginService: IPluginManagementService =
     targetServiceResolution.services.pluginManagementService;
@@ -1211,7 +1213,7 @@ export function ExtensionBrowserPageOverlay({
             >
               {tab.title || tab.lastUrl || intl.formatMessage({ id: "browser.tabUntitled" })}
             </span>
-            {bindingByTab?.[tab.id]?.sessionId ? (
+            {panelBinding?.sessionId ? (
               <Link2Icon
                 className="size-3 shrink-0 text-primary"
                 aria-label={intl.formatMessage({ id: "browser.bindSessionChip" })}
@@ -1550,8 +1552,8 @@ export function ExtensionBrowserPageOverlay({
             workspacePath={workspacePath}
             workspaceIdentity={workspaceIdentity}
             remoteSessionId={remoteSessionId}
-            boundSessionId={bindingByTab?.[tab.id]?.sessionId ?? null}
-            bindGen={bindingByTab?.[tab.id]?.gen ?? 0}
+            boundSessionId={panelBinding?.sessionId ?? null}
+            bindGen={panelBinding?.gen ?? 0}
             commandRequest={tab.id === commandDispatch?.tabId ? commandDispatch.request : null}
             onChromeStateChange={(state) => handleChromeStateChange(tab.id, state)}
             onPageMetadataChange={(metadata) => handlePageMetadataChange(tab.id, metadata)}
@@ -1941,18 +1943,22 @@ export function ExtensionBrowserPageOverlay({
                   {intl.formatMessage({ id: "browser.dockDraftBack" })}
                 </button>
               </>
-            ) : activeTabBinding?.sessionId ? (
+            ) : dockDisplaySession?.sessionId ? (
+              // 面板级绑定 chip（2026-12-10）：绑定的是整个浏览器——「已绑定：X +
+              // 解绑」；跨目录驻留只展示不可绑，不渲染解绑钮。
               <>
                 <span
                   className="min-w-0 flex-1 truncate text-ui-caption text-primary"
                   data-testid="extension-browser-dock-bound"
                 >
                   {intl.formatMessage(
-                    { id: "browser.boundTo" },
+                    { id: dockPinnedSession ? "browser.dockSessionLabel" : "browser.boundTo" },
                     {
                       title:
-                        resolveSessionTitle(activeTabBinding.sessionId) ??
-                        activeTabBinding.title ??
+                        resolveSessionTitle(dockDisplaySession.sessionId) ??
+                        (dockPinnedSession
+                          ? null
+                          : panelBinding?.title) ??
                         intl.formatMessage({ id: "browser.bindSessionUntitled" }),
                     },
                   )}
@@ -1967,19 +1973,18 @@ export function ExtensionBrowserPageOverlay({
                 >
                   <ListIcon className="size-3.5" aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  className="shrink-0 rounded p-1 text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
-                  aria-label={intl.formatMessage({ id: "browser.unbindSession" })}
-                  title={intl.formatMessage({ id: "browser.unbindSession" })}
-                  data-testid="extension-browser-dock-unbind"
-                  onClick={() => {
-                    if (!activeTabId) return;
-                    handleBindSession(activeTabId, null);
-                  }}
-                >
-                  <Link2Icon className="size-3.5" aria-hidden="true" />
-                </button>
+                {dockPinnedSession ? null : (
+                  <button
+                    type="button"
+                    className="shrink-0 rounded p-1 text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
+                    aria-label={intl.formatMessage({ id: "browser.unbindSession" })}
+                    title={intl.formatMessage({ id: "browser.unbindSession" })}
+                    data-testid="extension-browser-dock-unbind"
+                    onClick={() => handleBindBrowser(null)}
+                  >
+                    <Link2Icon className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </>
             ) : (
               <span
@@ -2052,19 +2057,19 @@ export function ExtensionBrowserPageOverlay({
             />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-1" data-testid="extension-browser-dock-list">
-            {/* 「绑定当前会话」一键入口（自弹窗并入）：激活会话未绑在本页签时置顶可用。 */}
-            {activeSessionId && (activeTabBinding?.sessionId ?? null) !== activeSessionId ? (
+            {/* 「绑定当前会话」一键入口（自弹窗并入）：主区激活会话未绑定本面板时置顶可用。 */}
+            {activeSessionId && (panelBinding?.sessionId ?? null) !== activeSessionId ? (
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-ui-caption text-primary hover:bg-surface-hover"
                 data-testid="extension-browser-dock-bind-current"
                 onClick={() => {
-                  if (!activeTabId || !activeSessionId) return;
-                  handleBindSession(
-                    activeTabId,
+                  if (!activeSessionId) return;
+                  handleBindBrowser(
                     activeSessionId,
                     resolveSessionTitle(activeSessionId) ?? undefined,
                   );
+                  setDockPinnedSession(null);
                   setDockPickerOpen(false);
                 }}
               >
@@ -2091,7 +2096,7 @@ export function ExtensionBrowserPageOverlay({
               </div>
             ) : (
               bindSessionRows.map((task) => {
-                const bound = (activeTabBinding?.sessionId ?? null) === task.taskId;
+                const bound = (panelBinding?.sessionId ?? null) === task.taskId;
                 return (
                   <button
                     key={task.taskId}
@@ -2102,8 +2107,8 @@ export function ExtensionBrowserPageOverlay({
                     )}
                     data-testid="extension-browser-dock-row"
                     onClick={() => {
-                      if (!activeTabId) return;
-                      handleBindSession(activeTabId, task.taskId, task.title);
+                      handleBindBrowser(task.taskId, task.title);
+                      setDockPinnedSession(null);
                       setDockPickerOpen(false);
                     }}
                   >

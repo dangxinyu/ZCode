@@ -7,7 +7,7 @@
  * 同步 runtime。选中的 skill 失效（被删/改名/禁用）时按当前 catalog 派生展示态，
  * 不自动改写用户名单。
  */
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef } from "react";
 import { CheckIcon, PinIcon } from "lucide-react";
 import { TID_V4_COMPOSER_PINNED_SKILL_ENTRY, TID_V4_COMPOSER_INPUT, testId } from "@zcode/shared";
 import type { ZCodeSkillReferenceCatalogEntry } from "@zcode/shared";
@@ -25,6 +25,7 @@ import { cn } from "@/components/lib/utils.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { isCoarseTouchDevice } from "@/lib/pickerFocus.js";
+import { resolveComposerScopedInput } from "@/v4/composer/composerFocusRestore.js";
 import type { V4ComposerConfigPicker } from "@/v4/composer/configPickerState.js";
 import type { SessionConfigState } from "@zcode/shared/zcode-protocol-v4";
 
@@ -64,11 +65,13 @@ function V4ComposerPinnedSkillEntryImpl({
 }: V4ComposerPinnedSkillEntryProps) {
   const { intl } = useZCodeIntl();
   // 单选语义：名单最多一个元素（协议仍为 array，UI 约束长度 ≤1，兼容旧多选草稿取第一个）。
-  const selected = draftConfig?.pinnedSkills?.[0];
-  const catalogNames = useMemo(() => new Set(skills.map((skill) => skill.name)), [skills]);
+  const selected = draftConfig?.pinnedSkills?.[0];  const catalogNames = useMemo(() => new Set(skills.map((skill) => skill.name)), [skills]);
   const selectedUnavailable = selected !== undefined && !catalogNames.has(selected);
   const isOpen = activeConfigPicker === "pinnedSkill";
   const placeholderLabel = intl.formatMessage({ id: "chat.toolbar.pinnedSkill.label" });
+  // 关闭弹层回焦输入框的锚点：必须在触发器所属 composer 实例内解析目标（多 composer 并存
+  // 时全局扁平 testid 恒命中主区输入框，会把焦点连带视图拽回主区）。
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const togglePinned = (name: string) => {
     // 再点已选项 = 取消；点其他项 = 替换。
@@ -90,6 +93,7 @@ function V4ComposerPinnedSkillEntryImpl({
       >
         <PopoverTrigger asChild>
           <Button
+            ref={triggerRef}
             type="button"
             variant="ghost"
             size="sm"
@@ -131,7 +135,10 @@ function V4ComposerPinnedSkillEntryImpl({
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (isCoarseTouchDevice()) return;
-          document.querySelector<HTMLElement>(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`)?.focus();
+          resolveComposerScopedInput(
+            `[data-testid="${TID_V4_COMPOSER_INPUT}"]`,
+            triggerRef.current,
+          )?.focus();
         }}
       >
         <Command className="bg-transparent p-0 text-foreground" filter={pinnedSkillSearchFilter}>

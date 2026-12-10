@@ -525,6 +525,47 @@
 >      / chat（dockDisplaySession=绑定∪驻留，scope 跟随会话 workspace）/ picker。
 >      handleStartDraftInWorkspace 穿线方案随内联方案废弃（未合入）。坑：跨目录 hint
 >      文案不能承诺绑定（首版误写，已按 dockDirTargetIsCurrent 分流两条文案）。
+>      17m.（2026-12-10）会话坞 composer 焦点恢复陷阱（用户反馈「坞内点按钮再点
+>      别处就跳出浏览器回正常会话」）：根因是 composer 各选择器的 onCloseAutoFocus
+>      焦点恢复用**全局扁平 testid** document.querySelector——多 composer 并存（主
+>      聊天区 + 坞 SessionPane）时恒命中 DOM 顺序在前的主区输入框；焦点落进主区触发
+>      pane 壳 onFocusCapture → handleFocusRequest("workspace-main") → syncShell
+>      ActiveSession → handlePaneActiveSessionChange → handleSelectTaskInChat →
+>      showChatMainView → 扩展页 store.close()，浮层随即隐藏。修复：新增 composer
+>      FocusRestore.resolveComposerScopedInput（锚定触发器 closest [data-testid=
+>      "v4-composer"]，实例内查询；锚点不在 composer 里才全局回退），接线五处——
+>      ModelConfigSelect / ThoughtLevelCycleControl / chat-input-toolbar/display
+>      (ConfigSelect) / V4ComposerPinnedSkillEntry / V4ComposerModeControls。坑：
+>      ① 调试探针用 aside#/getElementById 查 data-testid 元素恒空，假阴性浪费
+>      半天；② 复现时 observe 的 highlight 正则别匹配到 hover: 工具类；③ Radix
+>      菜单关关闭焦是跳变主区的时机（菜单开着时点什么都还没事，关闭那一下才跳）。
+>      17n.（2026-12-10）会话驻留（用户反馈「绑定的是页签，那切页签不就得换窗口
+>      ？都在一个窗口说不通」）：坞显示与会签解耦——新增 dockSessionId 驻留态，
+>      dockDisplaySession 优先级 驻留 > 跨目录 dockPinnedSession > 激活页签绑定；
+>      首次展示自动跟随激活页签绑定（latch 一次），此后切页签只改「当前页签绑定谁」
+>      （授权/操控归属），不动坞显示。切换会话/绑定当前会话/坞内新建三条入口都改写
+>      驻留并清对方（sticky↔pinned 互斥，最近动作胜）。chip 行重定义：驻留会话已绑
+>      激活页签 = 「已绑定：X」+解绑钮；未绑 = 「会话：X」+绑当前页签钮（1:N，把当前
+>      页签也挂到同一会话）；跨目录驻留只读不可绑。页签关闭 prune 绑定不影响驻留，
+>      会话解绑全部页签后仍可对话（chip 保留绑回入口）。坑：dockSessionId 无删除
+>      校验——会话被删后 SessionPane 显示其缺失态，靠「切换会话」换出。
+>      17o.（2026-12-10，推翻 17n 的页签授权层）绑定升级为**面板级**（用户拍板「浏览器
+>      只有一个窗口、会话驻留不随页签漂移，那会话就应绑定在浏览器上而不是页签上」）：
+>      browserTabBindingStore 重构为 useBrowserPanelBindingStore——byWorkspace[workspaceKey]
+>      = 单条 {sessionId, gen, title, boundAt}（bindBrowser/unbindBrowser，pruneTabs 废）；
+>      换绑/解绑 = 先对全部存活页签 closeBrowserTabOnMain（旧 key 显式关闭），再 gen++
+>      让所有 guest 换 #b{gen} key 整体重挂、attach 新会话身份（实测 executeJavaScript
+>      打点标记解绑/重绑后清零 = 重挂成立）。绑定会话名下页签 = 面板全部存活页签
+>      （useSessionBrowserBindings 重写为 binding ∩ surface tabs，1:N 语义天然成立）；
+>      ambient/claim 的 main 侧 owner 冻结机制不变。坞侧：dockSessionId 驻留态及其
+>      latch 效果整体删除（绑定即驻留，无需第二层状态）；chip 两态（已绑定+解绑 /
+>      未绑定），「绑当前页签」按钮废；跨目录驻留 dockPinnedSession 保留（优先于面板
+>      绑定，最近动作胜）。文案口径改面板（dockUnbound/dockDraftHint*）。坑：旧页签级
+>      存档与新媒体形态不兼容，loadPersisted 直接丢弃（绑定是显式授权，丢档回落未绑
+>      定态）；多 workspace 共享同一 surface tabs 时面板绑定仍按 workspace 分桶，
+>      main 侧 owner 首挂冻结使第二个 workspace 的重挂会被 workspace-mismatch 拒绝
+>      ——单 workspace 使用为常态，多窗口共享是既有边界（17 系列未解决，后续若做
+>      多窗口再议）。
 
 ## 背景与问题
 
