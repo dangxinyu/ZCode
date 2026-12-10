@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useRef } from "react";
 import { LightbulbIcon, XIcon, ChevronDownIcon } from "lucide-react";
 import {
   TID_CHAT_MODE_SELECT_TRIGGER,
@@ -29,6 +29,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { isCoarseTouchDevice } from "@/lib/pickerFocus.js";
 import { useShortcutCommandLabel } from "@/shortcuts/useShortcutBindings.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import { resolveComposerScopedInput } from "@/v4/composer/composerFocusRestore.js";
 import {
   getNextConfigSelectValue,
   useToolbarShortcutBindings,
@@ -63,6 +64,9 @@ function V4ComposerModeSwitchImpl({
   const { intl } = useZCodeIntl();
   const displayProvider = provider ?? ZCODE_AGENT_PROVIDER;
   const modeShortcutLabel = useShortcutCommandLabel("cycleSessionMode");
+  // 关闭弹层回焦输入框的锚点：必须在触发器所属 composer 实例内解析目标（多 composer 并存
+  // 时全局扁平 testid 恒命中主区输入框，会把焦点连带视图拽回主区）。
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const modes = getZCodeAgentAvailableModes();
   const permissions = modes.filter((mode) => mode.id !== "plan");
   const selected = permissions.find((mode) => mode.id === draftConfig?.mode);
@@ -113,6 +117,7 @@ function V4ComposerModeSwitchImpl({
         >
           <DropdownMenuTrigger asChild>
             <Button
+              ref={triggerRef}
               variant="ghost"
               size="sm"
               disabled={disabled}
@@ -139,9 +144,10 @@ function V4ComposerModeSwitchImpl({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (!isCoarseTouchDevice())
-              document
-                .querySelector<HTMLElement>(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`)
-                ?.focus();
+              resolveComposerScopedInput(
+                `[data-testid="${TID_V4_COMPOSER_INPUT}"]`,
+                triggerRef.current,
+              )?.focus();
           }}
         >
           {hidePlanMode ? null : (

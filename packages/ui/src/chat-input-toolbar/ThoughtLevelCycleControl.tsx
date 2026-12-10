@@ -9,6 +9,7 @@ import {
 import { BrainIcon, ChevronDownIcon } from "lucide-react";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { cn } from "@/components/lib/utils.js";
+import { resolveComposerScopedInput } from "@/v4/composer/composerFocusRestore.js";
 import { Button } from "@/components/ui/button.js";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select.js";
 import type { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -295,7 +296,9 @@ export function ThoughtLevelCycleControl({
             ) {
               return;
             }
-            const input = document.querySelector<HTMLElement>(restoreFocusSelector);
+            // 恢复目标锚定本触发器所属 composer 实例（全局扁平 testid 在多 composer 并存时
+            // 恒命中主区输入框，会把焦点连带视图拽回主区——见 composerFocusRestore 注释）。
+            const input = resolveComposerScopedInput(restoreFocusSelector, triggerRef?.current);
             input?.focus();
           }}
         >

@@ -433,6 +433,139 @@
 >      仅弹窗打开时挂）——服务端检索标题+会话正文，命中行带 snippet 次行展示；无关键
 >      字回落 sessions index 全量列表（running 置顶+updatedAt 降序，草稿已过滤——即
 >      侧栏任务列表同源数据）。空白页签可绑定（去掉绑定按钮 surfaceUrl 门控）。
+>      17d.（同日）绑定回流（会话侧反查）：被绑定的会话在自己身上拿标志——侧栏分组行
+>      （task-row）右侧元信息区加 Link2 纯展示标志（与 cron/off-peak 标志同型，title 提示
+>      绑定页签；不接受点击）；会话区状态胶囊行（SessionPane statusContent，与 composer
+>      strip 同排）加 BrowserBindingCapsule 气泡（testid browser-binding-capsule，视觉对齐
+>      StatusCapsule 触发器但非 Popover），单击 openBrowserSurfacePanel 打开浏览器浮层并
+>      激活最近绑定页签。数据链：selectSessionBoundTabs（绑定 store 反查，按 boundAt 倒序）
+>      ∩ surface store 存活页签 = useSessionBrowserBindings 共享 hook——重启后绑定条目
+>      落盘但页签集合重置，靠交集过滤幽灵入口。坑：反向查询选择器每次构造新数组，直接喂
+>      zustand selector 会因 getSnapshot 引用不稳触发 useSyncExternalStore 无限重渲染
+>      （Maximum update depth exceeded，实测炸掉 workspace-chat 子树）——模块级缓存按
+>      byWorkspace 引用换代收敛，勿改回裸数组选择器/useShallow（元素为新对象字面量时
+>      shallow 依旧判不等）。另一坑：插件 chrome 命令（commandRequest）必须钉死派发时刻
+>      的激活页签（commandDispatch {tabId, request}），否则关掉弹窗来源页签后，幸存页签
+>      会消费到陈旧命令串味导航。
+>      17e.（同日）web-browser 插件内置化（用户拍板：保留插件基座、整体挪进主仓库随包
+>      自带）：源码迁入 apps/zcode-cli/packages/web-browser-plugin/（.zcode-plugin 布局），
+>      注册 OFFICIAL_PLUGIN_DEFINITIONS（defaultEnabled，listing）+ shared
+>      DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS 同步名单 + bootstrap seed 顶层白名单与桌面
+>      打包白名单补 "ui"；P9 同源边界按决策 9 预留通路对 official 开放 UI 面板挂载
+>      （useExtensionPanels / 四个 overlay·dock·dialog 盯守 / openBrowserSurfacePanel /
+>      bootstrap resolvePanelRuntimePlugin 七处 gate，settings 扩展分区除外——官方插件
+>      仍在官方分区管理）。旧 extensions 安装副本与 enabledPlugins["web-browser@extension"]
+>      一并移除（插件 id 变为 web-browser@zcode-plugins-official；plugin-data 首页设置
+>      为旧 id 数据，需在设置页重设一次）。
+>      17f.（同日）浏览器设置转宿主原生（用户两轮拍板收敛）：① 先试过独立设置分区
+>      「浏览器」与 Browser Use 的「浏览器控制」并列——侧栏出现两个浏览器入口分不清，
+>      弃；② 定稿为单页双模块：「浏览器控制」分区页内，AI 模块（原 BrowserSettingsSection）
+>      加标题「AI 浏览器控制（Browser Use）」+ 一句话说明，新增 BrowserPanelSettingsSection
+>      模块（标题「浏览器面板」，说明指向左侧导航「浏览器」打开的面板——方向写反被用户
+>      纠正过一次），首页设置仍读写官方插件 plugin-data key=homepage（工作区级），保存后
+>      setBrowserSurfaceHomepage 镜像进 surface store 即刻生效；③ 插件清单删 browser-settings
+>      settings-nav-item 面板、删 ui/settings.html，底部插件设置区入口随重启 reseed 消失
+>      （运行中的旧插件列表要等下一次 dev client 启动）。设置导航/分区 id 不新增
+>      （browserPanel 试过已回退）。
+>      17g.（同日）会话坞（IDEA AI 工具窗形态，用户拍板）：绑定弹窗保留，新建路径升级为
+>      浏览器视口右侧常驻坞——chrome 行 PanelRight 开关（extension-browser-session-dock-
+>      toggle）+ aside 坞（header/绑定态行/搜索/会话列表/新建按钮），与弹窗共用
+>      sessionFilter·bindSessionRows 数据链（useGlobalTaskList 订阅门扩为弹窗∨坞）。
+>      默认展开且浮层隐藏不清状态（用户反馈：收起状态等于不存在）；「新建会话并绑定」
+>      修复「点了没用」根因——浮层 absolute inset-0 盖住主区，startDraft 的草稿 composer
+>      在浮层背后，现发起后 close() 露出 composer，补绑成功（挂起 effect）自动
+>      openBrowserSurfacePanel 重开浮层并激活绑定页签，闭环回浏览器。坞绑定即选即绑
+>      不关坞；弹窗仍一次性的模态交互。
+>      17h.（同日）坞内对话本体（L3 落地，用户拍板「绑定完了呢？我需要上下文，我需要
+>      在这个侧滑窗口中与 AI 对话」）：复用仓库既有侧栏 pane 模式——
+>      V4PaneConversationProvider(workspace scope) + SessionPane（paneId 固定
+>      browser-session-dock，sessionId=绑定会话原地切换与主区同款不重挂；openTrigger
+>      "pane"；telemetryVisible=false；focused=浮层可见）。坞视图机：绑定→对话
+>      （transcript+composer 全套嵌入），绑定态行加 ListIcon 切换按钮回列表，解绑自动
+>      回落列表，行点击绑定后自动进对话；对话内链接 onOpenBrowserUrl 落回浏览器新页签。
+>      坞宽 w-80→w-96。坑：overlay 静态 import SessionPane 后 HMR 热替换会搅乱
+>      IntlProvider 初始化顺序（useZCodeIntl 必须在 Provider 内 连环崩、侧栏短暂清空）
+>      ——reload 即愈，生产打包无此路径；双挂载（主区+坞同会话）实测渲染无冲突。
+>      17i.（2026-12-10）弹窗并入坞（用户拍板「这俩功能合并一下得了，为啥非要弄俩」）：
+>      chrome 行只留一个 Link2 按钮=坞开关（保留 testid extension-browser-session-bind，
+>      高亮跟随坞开关态），PanelRight 独立开关与绑定弹窗整块删除（bindDialogOpen 态、
+>      useGlobalTaskList 门、shown-gate 清理、Dialog JSX ~139 行）；弹窗唯一独有的
+>      「绑定当前会话」一键入口挪进坞列表顶部（extension-browser-dock-bind-current，
+>      激活会话未绑在本页签时显示，绑定后随视图机进对话）。孤儿 i18n 键清理五枚
+>      （bindSession/bindSessionTitle/bindSessionHint/bindCurrentSection/bindPickSection/
+>      bindCurrentSession 独立键）。实测：用户当前会话绑定后坞内即见真实对话。
+>      17j.（2026-12-10）坞内 composer 收缩 + 拖宽（用户五连反馈的 3/4/5）：容器级
+>      Tailwind 任意变体 CSS——dock chat 范围内隐藏 browser-binding-capsule（坞即绑定
+>      入口，气泡点了回到自己）、隐藏全部 [data-capsule-label]（状态胶囊图标+计数）、
+>      隐藏常驻 Skill 触发器 span（size-7 按钮里 nowrap 文字裁出毛边，@xl 折叠不删
+>      DOM）。左边界拖拽把手（role=separator，280–640px 钳制，localStorage
+>      zcode.browser-dock-width.v1 记忆）用 pointer capture——光标拖进 webview 区域
+>      事件仍回传把手，不被 guest 截获断流。CDP 实测拖右 120px 384→264→钳 280 且落盘。
+>      遗留：①「工作目录不能选」待精确复现（主区 draft 的 ChatEmptyWorkspacePreviewMenu
+>      无 disabled 门、功能正常；坞内直接选目录需把 workspaceTabs+回调链穿进 overlay，
+>      另立需求）；②ambient 仅 tabCount+currentUrl，操作走 claimTab 设计链路，共享
+>      node_repl 连接身份过期无法代验，待用户坞内实测。
+>      17k.（2026-12-10）工作目录可见化（用户拍板「没有任何一个地方能告诉我当前的
+>      工作目录是哪的」）：坞头部加目录 chip（FolderIcon+末段目录名，本地路径取末段、
+>      带 workspaceIdentity 优先展示身份，tooltip 全路径）——坞的列表/新建/对话全部
+>      锁定在该目录，选择与新建从此有目录上下文；新建按钮文案带目录名
+>      （browser.dockNewSessionDir「新建会话并绑定 · {dir}」）。本地化路径解析兼容
+>      正反斜杠。注意：列表仍按当前 workspace 过滤（sessions index 同源），跨目录
+>      选会话/建会话需穿 workspaceTabs+回调链进 overlay，另立需求未做。
+>      17l.（2026-12-10）目录可选 + 坞内新建（用户两拍板「选目录再新建」「点了就新建
+>      会话就得了，别跳新建界面」）：① 头部目录 chip 升级为 DropdownMenu 选择器，列出
+>      已打开的 workspace tab（只读禁选，选中打勾）——列表与主区 draft 菜单同源
+>      （sessions index/tab store）；已知未打开的 workspace 不列（UI state 不存路径，
+>      远程条目有损，先保持主菜单同源语义，未开先开包）。② 新建按钮按目标分流：
+>      本目录=「新建会话并绑定 · dir」；跨目录=「新建会话 · dir」。③ **坞内联新建**：
+>      点新建原地切 SessionPane 草稿态（sessionId=null，dockDraftScope 跟随 chip 目标），
+>      不关浮层不跳新建页；首条消息 onSessionCreated 拿真实 id——同目录立即绑当前页签
+>      （pendingBind 挂起补绑机关整体删除），跨目录仅驻留展示（dockPinnedSession，
+>      workspaceKey 归属限制绑定语义）。④ 视图机三态：draft（chip 行显示目标目录+返回）
+>      / chat（dockDisplaySession=绑定∪驻留，scope 跟随会话 workspace）/ picker。
+>      handleStartDraftInWorkspace 穿线方案随内联方案废弃（未合入）。坑：跨目录 hint
+>      文案不能承诺绑定（首版误写，已按 dockDirTargetIsCurrent 分流两条文案）。
+>      17m.（2026-12-10）会话坞 composer 焦点恢复陷阱（用户反馈「坞内点按钮再点
+>      别处就跳出浏览器回正常会话」）：根因是 composer 各选择器的 onCloseAutoFocus
+>      焦点恢复用**全局扁平 testid** document.querySelector——多 composer 并存（主
+>      聊天区 + 坞 SessionPane）时恒命中 DOM 顺序在前的主区输入框；焦点落进主区触发
+>      pane 壳 onFocusCapture → handleFocusRequest("workspace-main") → syncShell
+>      ActiveSession → handlePaneActiveSessionChange → handleSelectTaskInChat →
+>      showChatMainView → 扩展页 store.close()，浮层随即隐藏。修复：新增 composer
+>      FocusRestore.resolveComposerScopedInput（锚定触发器 closest [data-testid=
+>      "v4-composer"]，实例内查询；锚点不在 composer 里才全局回退），接线五处——
+>      ModelConfigSelect / ThoughtLevelCycleControl / chat-input-toolbar/display
+>      (ConfigSelect) / V4ComposerPinnedSkillEntry / V4ComposerModeControls。坑：
+>      ① 调试探针用 aside#/getElementById 查 data-testid 元素恒空，假阴性浪费
+>      半天；② 复现时 observe 的 highlight 正则别匹配到 hover: 工具类；③ Radix
+>      菜单关关闭焦是跳变主区的时机（菜单开着时点什么都还没事，关闭那一下才跳）。
+>      17n.（2026-12-10）会话驻留（用户反馈「绑定的是页签，那切页签不就得换窗口
+>      ？都在一个窗口说不通」）：坞显示与会签解耦——新增 dockSessionId 驻留态，
+>      dockDisplaySession 优先级 驻留 > 跨目录 dockPinnedSession > 激活页签绑定；
+>      首次展示自动跟随激活页签绑定（latch 一次），此后切页签只改「当前页签绑定谁」
+>      （授权/操控归属），不动坞显示。切换会话/绑定当前会话/坞内新建三条入口都改写
+>      驻留并清对方（sticky↔pinned 互斥，最近动作胜）。chip 行重定义：驻留会话已绑
+>      激活页签 = 「已绑定：X」+解绑钮；未绑 = 「会话：X」+绑当前页签钮（1:N，把当前
+>      页签也挂到同一会话）；跨目录驻留只读不可绑。页签关闭 prune 绑定不影响驻留，
+>      会话解绑全部页签后仍可对话（chip 保留绑回入口）。坑：dockSessionId 无删除
+>      校验——会话被删后 SessionPane 显示其缺失态，靠「切换会话」换出。
+>      17o.（2026-12-10，推翻 17n 的页签授权层）绑定升级为**面板级**（用户拍板「浏览器
+>      只有一个窗口、会话驻留不随页签漂移，那会话就应绑定在浏览器上而不是页签上」）：
+>      browserTabBindingStore 重构为 useBrowserPanelBindingStore——byWorkspace[workspaceKey]
+>      = 单条 {sessionId, gen, title, boundAt}（bindBrowser/unbindBrowser，pruneTabs 废）；
+>      换绑/解绑 = 先对全部存活页签 closeBrowserTabOnMain（旧 key 显式关闭），再 gen++
+>      让所有 guest 换 #b{gen} key 整体重挂、attach 新会话身份（实测 executeJavaScript
+>      打点标记解绑/重绑后清零 = 重挂成立）。绑定会话名下页签 = 面板全部存活页签
+>      （useSessionBrowserBindings 重写为 binding ∩ surface tabs，1:N 语义天然成立）；
+>      ambient/claim 的 main 侧 owner 冻结机制不变。坞侧：dockSessionId 驻留态及其
+>      latch 效果整体删除（绑定即驻留，无需第二层状态）；chip 两态（已绑定+解绑 /
+>      未绑定），「绑当前页签」按钮废；跨目录驻留 dockPinnedSession 保留（优先于面板
+>      绑定，最近动作胜）。文案口径改面板（dockUnbound/dockDraftHint*）。坑：旧页签级
+>      存档与新媒体形态不兼容，loadPersisted 直接丢弃（绑定是显式授权，丢档回落未绑
+>      定态）；多 workspace 共享同一 surface tabs 时面板绑定仍按 workspace 分桶，
+>      main 侧 owner 首挂冻结使第二个 workspace 的重挂会被 workspace-mismatch 拒绝
+>      ——单 workspace 使用为常态，多窗口共享是既有边界（17 系列未解决，后续若做
+>      多窗口再议）。
 
 ## 背景与问题
 

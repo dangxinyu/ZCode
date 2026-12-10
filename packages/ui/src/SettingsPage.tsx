@@ -70,6 +70,7 @@ import { HooksSection } from "@/settings/HooksSection.js";
 import { WorkspaceFileSearchSection } from "@/settings/WorkspaceFileSearchSection.js";
 import { MemorySettingsSection } from "@/settings/MemorySettingsSection.js";
 import { BrowserSettingsSection } from "@/settings/BrowserSettingsSection.js";
+import { BrowserPanelSettingsSection } from "@/settings/BrowserPanelSettingsSection.js";
 import { ComputerUseSection } from "@/settings/ComputerUseSection.js";
 import { ShortcutSettingsSection } from "@/settings/ShortcutSettingsSection.js";
 import { MigrationSection } from "@/settings/MigrationSection.js";
@@ -1865,18 +1866,26 @@ export function SettingsPage({
                             workspaceIdentity={activeWorkspaceIdentity}
                           />
                         ) : activeSection === "browser" ? (
-                          <BrowserSettingsSection
-                            isDesktop={Boolean(isDesktop)}
-                            isWindowsDesktop={isWindowsDesktop}
-                            workspacePath={activeWorkspacePath}
-                            workspaceIdentity={activeWorkspaceIdentity}
-                            embeddedBrowserAllowInsecureCertificates={
-                              embeddedBrowserAllowInsecureCertificates
-                            }
-                            onEmbeddedBrowserAllowInsecureCertificatesChange={
-                              handleEmbeddedBrowserAllowInsecureCertificatesChange
-                            }
-                          />
+                          // 「浏览器」单页双模块（用户拍板 2026-12-09）：浏览器控制（Agent 操控）
+                          // + 浏览器面板（面板自身默认行为），不再单开设置分区。
+                          <div className="space-y-5">
+                            <BrowserSettingsSection
+                              isDesktop={Boolean(isDesktop)}
+                              isWindowsDesktop={isWindowsDesktop}
+                              workspacePath={activeWorkspacePath}
+                              workspaceIdentity={activeWorkspaceIdentity}
+                              embeddedBrowserAllowInsecureCertificates={
+                                embeddedBrowserAllowInsecureCertificates
+                              }
+                              onEmbeddedBrowserAllowInsecureCertificatesChange={
+                                handleEmbeddedBrowserAllowInsecureCertificatesChange
+                              }
+                            />
+                            <BrowserPanelSettingsSection
+                              workspacePath={activeWorkspacePath}
+                              workspaceIdentity={activeWorkspaceIdentity}
+                            />
+                          </div>
                         ) : activeSection === "computerUse" ? (
                           <ComputerUseSection
                             isDesktop={Boolean(isDesktop)}

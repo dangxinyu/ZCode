@@ -13,6 +13,7 @@ import {
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
+import { resolveComposerScopedInput } from "@/v4/composer/composerFocusRestore.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -564,7 +565,9 @@ export const ModelConfigSelect = memo(function ModelConfigSelectComponent({
             }
             // 聊天输入框的 data-testid 挂在 contenteditable 自身上，不是父节点。
             // 这里与 mode 选择器保持同一个入口，避免关闭模型弹层后找不到输入框而丢失焦点。
-            const input = document.querySelector<HTMLElement>(focusSelectorOnClose);
+            // 目标必须锚定本触发器所属 composer 实例：全局扁平 testid 在多 composer 并存
+            // （主聊天区 + 浏览器会话坞）时恒命中主区输入框，会把焦点（连带视图）拽回主区。
+            const input = resolveComposerScopedInput(focusSelectorOnClose, triggerRef?.current);
             input?.focus();
           }}
         >

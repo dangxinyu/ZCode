@@ -707,8 +707,9 @@ function resolvePluginStorageRoot(workingDirectory: string): string {
 // ── 区块 3：扩展面板（沙箱内容源与面板数据，spec: packages/ui/specs/plugin-ui-sandbox.md）──
 
 /**
- * 面板运行时的插件资格裁决（单点，U3-1 / P9 同源边界）：只有 `source === "extension"`
- * 且启用的插件能取得面板资产与面板数据；官方 / 存量插件的 `ui` 声明只展示不接入。
+ * 面板运行时的插件资格裁决（单点，U3-1 / P9 同源边界）：只有 `extension` 与随包内置的
+ * UI 面板插件（`official`，web-browser 走 spec 决策 9 的「官方迁到声明段」通路，U3-19）
+ * 且启用的插件能取得面板资产与面板数据；存量插件的 `ui` 声明只展示不接入。
  */
 async function resolvePanelRuntimePlugin(
   context: ZCodeProtocolAgentServerContext,
@@ -722,7 +723,7 @@ async function resolvePanelRuntimePlugin(
     workingDirectory: workspacePath,
   });
   const plugin = outcome.plugins.find((candidate) => candidate.id === pluginId);
-  if (!plugin || plugin.source !== "extension" || !plugin.enabled) {
+  if (!plugin || (plugin.source !== "extension" && plugin.source !== "official") || !plugin.enabled) {
     throw new Error(`Extension panel plugin is not enabled: ${pluginId}`);
   }
   return plugin;

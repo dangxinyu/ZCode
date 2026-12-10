@@ -48,6 +48,9 @@ const includedTopLevelPaths = new Set([
   "hooks",
   "output-styles",
   "package.json",
+  // UI 面板插件（web-browser，U3-19）的面板页面是静态 html，按 entry 相对根引用 ui/ 目录。
+  // filesystem seed 若漏掉 ui，面板 entry 404，浏览器入口挂载失败。
+  "ui",
   // Browser skill 会从官方插件根目录动态导入 scripts/browser-client.mjs。
   // filesystem seed 若漏掉 scripts，Dev 会连接 node_repl 成功却在首次 Browser Use 时导入失败。
   "scripts",

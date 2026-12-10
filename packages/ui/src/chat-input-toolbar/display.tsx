@@ -32,6 +32,7 @@ import {
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
+import { resolveComposerScopedInput } from "@/v4/composer/composerFocusRestore.js";
 import {
   ChevronDownIcon,
   HandIcon,
@@ -397,7 +398,9 @@ export function ConfigSelect({
             return;
           }
           // ConfigSelect 被非聊天界面复用时，关闭菜单不能强制抢焦点到聊天输入框。
-          const input = document.querySelector<HTMLElement>(restoreFocusSelector);
+          // 恢复目标锚定本触发器所属 composer 实例（全局扁平 testid 在多 composer 并存时
+          // 恒命中主区输入框，会把焦点连带视图拽回主区——见 composerFocusRestore 注释）。
+          const input = resolveComposerScopedInput(restoreFocusSelector, triggerRef?.current);
           logger.debug("[ConfigSelect] picker focus handoff", {
             category: option.category,
             restoreFocusSelector,

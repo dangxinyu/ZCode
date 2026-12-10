@@ -4,7 +4,7 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { UniqueIdentifier } from "@dnd-kit/core";
 import { isCronTask, isOffPeakTask, type ZCodeTaskMeta } from "@zcode/shared";
-import { ArrowUpToLine, Clock, Cloud, Folder, ListTree, LoaderIcon, Moon, X } from "lucide-react";
+import { ArrowUpToLine, Clock, Cloud, Folder, Link2Icon, ListTree, LoaderIcon, Moon, X } from "lucide-react";
 import { cn } from "@/components/lib/utils.js";
 import { Badge } from "@/components/ui/badge.js";
 import { toast } from "@/components/ui/toast.js";
@@ -16,6 +16,10 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import {
+  formatSessionBindingTooltip,
+  useSessionBrowserBindings,
+} from "@/browser-use/useSessionBrowserBindings.js";
 import {
   deriveTaskLeadingIndicator,
   formatTaskRelativeTime,
@@ -127,6 +131,12 @@ function GroupedTaskRowComponent({
     });
   const taskChangeParts = formatGroupedTaskHoverChangeParts(getTaskChangeSummary(task));
   const taskTimeLabel = formatTaskRelativeTime(task.updatedAt, intl);
+  // U3-19 绑定回流：会话被浏览器页签绑定时在右侧元信息区给一个链环标志（纯展示，
+  // 不接受点击——点击跳转走会话区气泡）。绑定交集为空（未绑定 / 页签已关 / 重启后
+  // 页签集合重置）时不渲染。
+  const browserBindings = useSessionBrowserBindings(workspaceKey, task.taskId);
+  const browserBoundLabel =
+    browserBindings.length > 0 ? formatSessionBindingTooltip(browserBindings, intl) : null;
   const isTaskCron = isCronTask(task);
   // 月亮身份改为持久 meta 标记判断；off-peak store 反查在任务被删除后会丢失
   // 会话溯源，且让每一行多背一个全局 store 订阅。
@@ -226,6 +236,18 @@ function GroupedTaskRowComponent({
                 aria-label={intl.formatMessage({ id: "taskList.offPeakTaskLabel" })}
                 className="size-3.5 shrink-0"
               />
+            ) : null}
+            {!hasPendingInteraction && browserBoundLabel ? (
+              // 与 cron / off-peak 标志同型的纯 meta 标记：title 提示绑定到哪个页签。
+              <span
+                data-browser-bound-badge="true"
+                data-browser-bound-count={browserBindings.length}
+                aria-label={browserBoundLabel}
+                title={browserBoundLabel}
+                className="flex size-3.5 shrink-0 items-center justify-center text-foreground-subtle"
+              >
+                <Link2Icon className="size-3.5" />
+              </span>
             ) : null}
             {!hasPendingInteraction ? <span className="mr-1">{taskTimeLabel}</span> : null}
           </span>

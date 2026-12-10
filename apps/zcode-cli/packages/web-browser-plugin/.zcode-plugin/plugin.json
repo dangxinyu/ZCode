@@ -1,0 +1,20 @@
+{
+  "name": "web-browser",
+  "version": "0.1.0",
+  "description": "浏览器面板：左侧导航「浏览器」条目打开全页浏览器。插件面板提供地址栏与前进/后退/刷新 chrome，网页区域由宿主承载区渲染（kind:\"browser\"，spec U3-19）。浏览器设置已转宿主原生设置分区（不再走 settings-nav-item 面板）。",
+  "ui": {
+    "panels": [
+      {
+        "id": "browser",
+        "title": "浏览器",
+        "location": "sidebar-item",
+        "kind": "browser",
+        "entry": "ui/browser.html",
+        "permissions": [
+          "browser-control",
+          "open-external"
+        ]
+      }
+    ]
+  }
+}

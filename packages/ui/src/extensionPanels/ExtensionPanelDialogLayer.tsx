@@ -37,7 +37,8 @@ export function ExtensionPanelDialogLayer({
     const stillMounted = plugins.some(
       (plugin) =>
         plugin.id === active.pluginId &&
-        plugin.source === "extension" &&
+        // P9 通路（spec 决策 9）：随包内置 UI 面板插件（web-browser，U3-19）与 extension 同权。
+        (plugin.source === "extension" || plugin.source === "official") &&
         plugin.enabled &&
         plugin.ui?.panels.some((panel) => panel.id === active.panelId),
     );
