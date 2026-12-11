@@ -17,6 +17,7 @@ import {
   createElectronDesktopContextPromptConfigFetcher,
 } from "./desktopContextPromptRollout.js";
 import { buildBrowserViewCloseTabNotification } from "./browserView/browserCloseTabNotification.js";
+import { setCursorLogSink } from "./browserView/browserCommandCursor.js";
 import { BrowserGuestManager } from "./browserView/browserGuestManager.js";
 import { createElectronBrowserWebmRecorder } from "./browserView/electronBrowserWebmRecorder.js";
 import { installBrowserRestoreBootstrapProtocol } from "./browserView/browserRestoreBootstrapProtocol.js";
@@ -321,6 +322,8 @@ const browserScreenshotSurfaceCoordinator = createDesktopBrowserScreenshotSurfac
   log: (message) => logger.debug(message),
   warn: (message) => logger.warn(message),
 });
+// 光标注入结果留痕（成功/失败/回读状态）——「看不见鼠标」排查只能靠这行日志。
+setCursorLogSink((msg) => logger.debug(msg));
 const browserGuestManager = new BrowserGuestManager(
   (msg) => logger.debug(msg),
   undefined,
@@ -460,6 +463,30 @@ async function runBrowserCommandOnView(params: {
     params.workspaceKey ||
     params.workspacePath ||
     params.sessionId;
+  // 面板级绑定硬门（2026-12-10，用户拍板「坞里打开的会话只能走面板这一个浏览器，代码层禁止」）：
+  // 绑定会话禁止其他浏览器后端（Chrome 扩展等），也禁止 newTab 绕过面板 UI——页签由界面管理，
+  // claim 现有页签 + goto 即可。放在扩展分流最前面，任何 IAB 准备都不启动。
+  const sessionPanelBound = browserGuestManager.isSessionPanelBound(params.sessionId);
+  if (sessionPanelBound) {
+    const panelLockError = (message: string): { ok: boolean; [k: string]: unknown } => ({
+      ok: false,
+      error: { code: "backend_unavailable", message, sideEffect: "none" },
+      elapsedMs: 0,
+    });
+    if (params.browserId && chromeExtensionBridge?.ownsBrowserId(params.browserId)) {
+      logger.debug(
+        `[browser-use] panel-lock rejected (extension) sessionId=${params.sessionId} method=${method}`,
+      );
+      return panelLockError(
+        "本会话已绑定内置浏览器面板（浏览器坞）：只能操作面板内的页签，禁止使用其他浏览器后端。请先 browser.user.openTabs() / claimTab 接管面板页签。",
+      );
+    }
+    if (method === "newTab") {
+      return panelLockError(
+        "面板页签由界面管理：请在面板里手动新开页签，或对 openTabs() 返回的现有页签 claim 后用 tab.goto(url) 导航。不要用 tabs.new()。",
+      );
+    }
+  }
   // 扩展后端分流必须在 IAB 专属准备（弹窗自动化、BrowserViewOperation 指示器）之前。
   if (params.browserId && chromeExtensionBridge?.ownsBrowserId(params.browserId)) {
     logger.debug(
@@ -1326,7 +1353,11 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
           handleBrowserExecuteRequest: ({ win: browserWin, ...request }) =>
             runBrowserCommandOnView({ win: browserWin, ...request }),
           // browser-use：动态后端（Chrome 扩展桥）发现列表；桥未启动时返回空列表。
-          handleBrowserListRequest: async () => chromeExtensionBridge?.descriptors() ?? [],
+          handleBrowserListRequest: async () => ({
+            browsers: chromeExtensionBridge?.descriptors() ?? [],
+            // 面板级绑定硬门：host 据此把绑定会话的 discovery 列表裁剪到只剩内置面板。
+            panelBoundSessionIds: browserGuestManager.panelBoundSessionIds(),
+          }),
         },
         {
           taskRealtime: {
@@ -1617,6 +1648,8 @@ const whenReadyStartup = app.whenReady().then(async () => {
       ensureBrowserTabResident: (payload) =>
         browserGuestManager.ensureResidentFromRenderer(payload),
       restoreBrowserTabs: (payload) => browserGuestManager.restoreTabs(payload),
+      setBrowserPanelBinding: (payload) =>
+        browserGuestManager.setSessionPanelBinding(payload),
     },
     applyApplicationLocale: async (locale) => {
       currentApplicationLocale = locale;

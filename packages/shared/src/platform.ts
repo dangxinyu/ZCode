@@ -93,6 +93,19 @@ export interface BrowserViewCloseTabRequest {
   sessionId: string;
 }
 
+/**
+ * 面板级绑定（会话坞 2026-12-10）：renderer 在 bind/unbind 时通知 main。main 据此维护
+ * 独立的绑定注册表——硬门判定不再依赖 guest/tabs 存活（面板隐藏会销毁 guest，之前
+ * isSessionPanelBound 跟着失效，绑定会话逃逸到 Chrome 扩展后端）。
+ * sessionId=null 表示解绑（解绑的是 workspaceKey 下当前绑定的会话）。
+ */
+export interface BrowserPanelBindingNotifyRequest {
+  workspaceKey: string;
+  sessionId: string | null;
+  title?: string;
+  bound: boolean;
+}
+
 export const LOCAL_MEDIA_PREVIEW_SCHEME = "zcode-media";
 
 export function buildLocalMediaPreviewUrl(path: string): string {
@@ -903,6 +916,9 @@ export interface IPlatformService {
 
   /** 用户显式关闭 Browser tab；与 budget suspend 使用不同 IPC authority。 */
   browserViewCloseTab?(payload: BrowserViewCloseTabRequest): Promise<void>;
+
+  /** renderer 面板绑定/解绑通知 main（硬门事实源同步）。 */
+  setBrowserPanelBinding?(payload: BrowserPanelBindingNotifyRequest): Promise<void>;
 
   /** 上报 selected/visible/loading 与恢复元数据。 */
   browserViewReportResidency?(payload: BrowserViewResidencyReportPayload): Promise<void>;

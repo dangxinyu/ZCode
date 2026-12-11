@@ -3,6 +3,7 @@ import {
   PlatformChannels,
   browserViewportInputSchema,
   nonEmptyStringSchema,
+  type BrowserPanelBindingNotifyRequest,
   type BrowserViewCloseTabRequest,
   type BrowserGuestAttachResult,
   type BrowserViewResidencyReportPayload,
@@ -65,6 +66,9 @@ export interface BrowserViewResidencyIpcHandlers {
   restoreBrowserTabs?(
     payload: BrowserViewRestoreTabsRequest & { windowId: number },
   ): Promise<BrowserViewRestoredTabShell[]>;
+  setBrowserPanelBinding?(payload: BrowserPanelBindingNotifyRequest & {
+    windowId: number;
+  }): void;
 }
 
 function registerBrowserViewIpcHandlers(
@@ -173,6 +177,22 @@ function registerBrowserViewIpcHandlers(
       const win = BrowserWindow.fromWebContents(event.sender);
       if (!win || win.isDestroyed()) return;
       reportBrowserScreenshotSurfaceReady?.(win.id, event.sender.id, payload);
+    },
+  );
+
+  ipcMain.handle(
+    PlatformChannels.BrowserPanelBindingFromRenderer,
+    (event, payload: BrowserPanelBindingNotifyRequest) => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (!win || win.isDestroyed()) return;
+      const workspaceKey = nonEmptyStringSchema.parse(payload.workspaceKey);
+      residencyHandlers.setBrowserPanelBinding?.({
+        workspaceKey,
+        sessionId: payload.sessionId ?? null,
+        ...(payload.title ? { title: payload.title } : {}),
+        bound: Boolean(payload.bound),
+        windowId: win.id,
+      });
     },
   );
 

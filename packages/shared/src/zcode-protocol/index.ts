@@ -1757,6 +1757,8 @@ export const zcodeBrowserAmbientContextSchema = z
   .object({
     tabCount: z.number().int().positive().max(100),
     currentUrl: z.string().trim().min(1).max(4096).optional(),
+    /** 会话已绑定浏览器面板（用户显式授权）：ambient 随附接管用法指引。 */
+    bound: z.boolean().optional(),
   })
   .strict();
 export type ZCodeBrowserAmbientContext = z.infer<typeof zcodeBrowserAmbientContextSchema>;

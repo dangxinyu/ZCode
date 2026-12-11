@@ -9,6 +9,7 @@ import {
   FolderIcon,
   HistoryIcon,
   Link2Icon,
+  Link2OffIcon,
   ListIcon,
   MoreHorizontalIcon,
   PenLineIcon,
@@ -249,6 +250,7 @@ function BrowserSurfaceViewport({
   tabId,
   lastUrl,
   isVisible,
+  mountGuest,
   workspacePath,
   workspaceIdentity,
   remoteSessionId,
@@ -287,24 +289,38 @@ function BrowserSurfaceViewport({
   boundSessionId: string | null;
   /** 绑定代数：每次 bind/unbind 递增，browserKey 后缀换 key 重挂 guest。 */
   bindGen: number;
+  /**
+   * 仅激活 workspace 的浮层挂 guest（2026-12-10）：surface 页签集合是全局共享的，而
+   * 绑定按 workspace 分桶——若每个 keep-alive 浮层都挂同一 tabId，同一页签会出现 N 份
+   * guest、owner.sessionId 被最后挂载者覆盖（绑定会话的 openTabs 可见性变成掷硬币，
+   * 模型 claim/截图全部踩雷）。非激活 workspace 不渲染 guest（切回时以 lastUrl 重挂，
+   * 页面状态不跨 workspace 保留——换取 owner 确定性）。
+   */
+  mountGuest: boolean;
   /** 历史抽屉等宿主浮层打开时置 true：原生停靠 DevTools 视图临时让位（原生层盖住 DOM）。 */
   devtoolsSuppressed: boolean;
 }) {
   const [initialUrl] = useState(() => lastUrl ?? undefined);
+  if (!mountGuest) return null;
   const browserKey = browserSurfaceKey(panelKey, tabId, bindGen);
   return (
     <HumanBrowserView
       key={browserKey}
       browserKey={browserKey}
-      deferEmptyGuest
+      // 面板级绑定（2026-12-10）：绑定时空白页签也立即挂 guest——未导航页签不挂载就
+      // 不进 main 注册表，openTabs 会漏报，模型会误判「面板没有页面」而去 tabs.new()
+      // 自开 IAB 页签（与面板冲突）。未绑定维持 defer（空白零成本）。
+      deferEmptyGuest={boundSessionId == null}
+      revealEmptyGuest={boundSessionId != null}
       isVisible={isVisible}
       isSelected={isVisible}
       initialUrl={initialUrl}
       workspacePath={workspacePath}
       workspaceIdentity={workspaceIdentity}
       remoteSessionId={remoteSessionId}
-      // 会话归属：绑定页签 attach 冻结 owner.sessionId——绑定会话可经 browser.user.openTabs()
-      // 发现并 claimTab 接管此页签（用户显式授权）；未绑定沿用 "unscoped" 哨兵（任何会话不可见）。
+      // 会话归属：面板绑定后每个 guest 的 attach 冻结 owner.sessionId——绑定会话可经
+      // browser.user.openTabs() 发现面板全部页签并 claimTab 接管；未绑定沿用 "unscoped"
+      // 哨兵（任何会话不可见）。
       sessionId={boundSessionId ?? "unscoped"}
       // 不在 side-pane tab 体系里：跳过 residency 上报（main 按 renderer scope 找不到会报错）。
       reportResidency={false}
@@ -325,12 +341,15 @@ export function ExtensionBrowserPageOverlay({
   workspaceIdentity,
   remoteSessionId,
   browserSurfaceSupported = true,
+  workspaceActive = true,
 }: {
   workspacePath?: string;
   workspaceIdentity?: string;
   remoteSessionId?: string;
   /** 壳层是否支持内嵌 webview（Web / 手机端不支持）：不支持时浏览器页自动关闭且不渲染。 */
   browserSurfaceSupported?: boolean;
+  /** 本浮层所属 workspace 是否为当前前台：非前台的浮层不挂 guest（owner 确定性，见 mountGuest）。 */
+  workspaceActive?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const active = useExtensionPanelPageStore((state) => state.active);
@@ -597,20 +616,46 @@ export function ExtensionBrowserPageOverlay({
   const [dockPickerOpen, setDockPickerOpen] = useState(false);
   // 坞内新建（用户拍板 2026-12-10「点了就新建会话就得了，别跳新建界面」）：dockDraftActive
   // 时坞内直接渲染 SessionPane 草稿态（sessionId=null，与主区新建同款），首条消息发出即建
-  // 会话；onSessionCreated 拿到真实 id：面板级绑定 → 整个浏览器归会话；跨目录 → 仅驻留
-  // 展示——面板 attach 的 workspaceKey 属于本 workspace，跨目录会话 claim 不到页签。
   const [dockDraftActive, setDockDraftActive] = useState(false);
-  const [dockPinnedSession, setDockPinnedSession] = useState<{
-    sessionId: string;
+  // 工作目录标识（用户反馈 2026-12-10：坞里没有任何地方显示当前工作目录）：本地路径取
+  // 末段，带身份（远程等）优先展示身份；完整路径放 tooltip。列表、新建按钮、头部共用。
+  const dockDirLabel = useMemo(() => {
+    if (workspaceIdentity?.trim()) return workspaceIdentity.trim();
+    if (!workspacePath) return null;
+    const segments = workspacePath.split(/[\\/]/).filter(Boolean);
+    return segments.at(-1) ?? workspacePath;
+  }, [workspaceIdentity, workspacePath]);
+  // 目录可选（用户拍板 2026-12-10「选目录再新建」）：目标目录默认当前 workspace，chip
+  // 下拉可切到任一已打开的 workspace tab。面板级绑定限本 workspace——跨目录会话不可
+  // 绑（驻留展示），新建跨目录会话只落目标 workspace 不绑。
+  const workspaceTabs = useTabStore((state) => state.tabs);
+  const dockWorkspaceOptions = useMemo(() => workspaceTabs.filter(isWorkspaceTab), [workspaceTabs]);
+  const [dockDirTarget, setDockDirTarget] = useState<{
     workspacePath: string;
     workspaceIdentity?: string;
   } | null>(null);
-  const sessionsIndex = useWorkspaceSessionsIndexItems(
-    useMemo(
-      () => (workspacePath ? [{ workspacePath, workspaceIdentity }] : []),
-      [workspacePath, workspaceIdentity],
-    ),
-  );
+  const dockDirTargetIsCurrent =
+    !dockDirTarget ||
+    (dockDirTarget.workspacePath === workspacePath &&
+      (dockDirTarget.workspaceIdentity ?? undefined) === (workspaceIdentity ?? undefined));
+  // 列表 scope 跟随目录 chip（用户反馈 2026-12-10「切 workspace 下方会话没刷新」）：
+  // 聚合订阅 当前 workspace + chip 目标（不同 workspace 时），展示按当前 scope 过滤。
+  const dockListScopes = useMemo(() => {
+    const scopes: { workspacePath: string; workspaceIdentity?: string }[] = [];
+    if (workspacePath) {
+      scopes.push({ workspacePath, ...(workspaceIdentity ? { workspaceIdentity } : {}) });
+    }
+    if (dockDirTarget && !dockDirTargetIsCurrent) {
+      scopes.push({
+        workspacePath: dockDirTarget.workspacePath,
+        ...(dockDirTarget.workspaceIdentity
+          ? { workspaceIdentity: dockDirTarget.workspaceIdentity }
+          : {}),
+      });
+    }
+    return scopes;
+  }, [dockDirTarget, dockDirTargetIsCurrent, workspaceIdentity, workspacePath]);
+  const sessionsIndex = useWorkspaceSessionsIndexItems(dockListScopes);
   const sessionItems = sessionsIndex.items;
   // 绑定显示用标题解析：优先取 sessions index 的实时标题（首条消息后标题会更新），
   // 回退到绑定瞬间记下的 title——「绑定当前会话/新建补绑」可能两者皆无（显示未命名）。
@@ -631,10 +676,29 @@ export function ExtensionBrowserPageOverlay({
         (tab.workspaceIdentity?.trim() || tab.workspacePath) === key,
     );
   });
-  const bindListWorkspaceTabs = useMemo(
-    () => (sessionDockOpen && bindWorkspaceTab ? [bindWorkspaceTab] : []),
-    [sessionDockOpen, bindWorkspaceTab],
-  );
+  const bindListWorkspaceTabs = useMemo(() => {
+    if (!sessionDockOpen) return [];
+    const tabs: WorkspaceTabState[] = [];
+    if (bindWorkspaceTab) tabs.push(bindWorkspaceTab);
+    // 目录 chip 切到其他 workspace 时，把目标 workspace tab 也纳入搜索范围（列表跟随 chip）。
+    const targetTab =
+      dockDirTarget && !dockDirTargetIsCurrent
+        ? dockWorkspaceOptions.find(
+            (tab) =>
+              tab.workspacePath === dockDirTarget.workspacePath &&
+              (tab.workspaceIdentity?.trim() || tab.workspacePath) ===
+                (dockDirTarget.workspaceIdentity?.trim() || dockDirTarget.workspacePath),
+          )
+        : undefined;
+    if (targetTab) tabs.push(targetTab);
+    return tabs;
+  }, [
+    dockDirTarget,
+    dockDirTargetIsCurrent,
+    dockWorkspaceOptions,
+    sessionDockOpen,
+    bindWorkspaceTab,
+  ]);
   const searchedTaskList = useGlobalTaskList({
     kind: "active",
     workspaceTabs: bindListWorkspaceTabs,
@@ -643,43 +707,40 @@ export function ExtensionBrowserPageOverlay({
     expanded: false,
     collapsedLimit: 30,
   });
+  // 展示按当前 chip scope 过滤：dockDirTargetIsCurrent = 本 workspace，否则 = 目标 workspace。
+  const dockListScope = dockDirTargetIsCurrent
+    ? workspacePath
+      ? { workspacePath, workspaceIdentity }
+      : null
+    : dockDirTarget;
+  const inDockListScope = useCallback(
+    (task: { workspacePath: string; workspaceIdentity?: string }) =>
+      Boolean(
+        dockListScope &&
+          task.workspacePath === dockListScope.workspacePath &&
+          (task.workspaceIdentity ?? undefined) === (dockListScope.workspaceIdentity ?? undefined),
+      ),
+    [dockListScope],
+  );
   const bindSessionRows = useMemo(() => {
-    if (!sessionFilter.trim()) {
-      return sessionItems.map((task) => ({ taskId: task.taskId, title: task.title, snippet: null as string | null }));
-    }
-    return searchedTaskList.items.map((task) => ({
-      taskId: task.taskId,
-      title: task.title,
-      snippet: task.searchSnippets?.[0] ?? task.searchSnippet ?? null,
-    }));
-  }, [sessionFilter, sessionItems, searchedTaskList.items]);
+    // 统一走窗口级任务列表注册表（含空搜索 = 标准列表查询）：sessions-index 的多
+    // workspace 订阅对非激活 workspace 可能停在 hydrating（重启后宿主未就绪），
+    // 会把跨目录列表误判成「暂无会话」；窗口注册表本就聚合全部 workspace tab 的 meta。
+    return searchedTaskList.items
+      .filter(inDockListScope)
+      .map((task) => ({
+        taskId: task.taskId,
+        title: task.title,
+        snippet: task.searchSnippets?.[0] ?? task.searchSnippet ?? null,
+        workspacePath: task.workspacePath,
+        workspaceIdentity: task.workspaceIdentity,
+      }));
+  }, [inDockListScope, searchedTaskList.items]);
   // 坞内对话（L3，用户拍板 2026-12-09「绑定完了呢？我需要上下文，我需要在这个侧滑
   // 窗口中与 AI 对话」）：与 SelectionSideChatPane / SubagentSessionSidePane 同款——
   // V4PaneConversationProvider 按 workspace scope 隔离会话上下文，SessionPane 以
   // pane 形态嵌入（paneId 固定，sessionId 换绑原地切换，与主区同款不重挂）。
   // 绑定会话的对话直接在浏览器旁读写；对话里的链接 onOpenBrowserUrl 落回浏览器页签。
-  // 工作目录标识（用户反馈 2026-12-10：坞里没有任何地方显示当前工作目录）：本地路径取
-  // 末段，带身份（远程等）优先展示身份；完整路径放 tooltip。列表、新建按钮、头部共用。
-  const dockDirLabel = useMemo(() => {
-    if (workspaceIdentity?.trim()) return workspaceIdentity.trim();
-    if (!workspacePath) return null;
-    const segments = workspacePath.split(/[\\/]/).filter(Boolean);
-    return segments.at(-1) ?? workspacePath;
-  }, [workspaceIdentity, workspacePath]);
-  // 目录可选（用户拍板 2026-12-10「选目录再新建」）：目标目录默认当前 workspace，chip
-  // 下拉可切到任一已打开的 workspace tab。跨目录新建 = App 的 handleStartDraftInWorkspace
-  // （切 workspace + 草稿 + provider 继承），**不做绑定**——页签 attach 的 workspaceKey
-  // 归属本 workspace，跨目录会话 claim 不到页签（绑定语义限同目录）。
-  const workspaceTabs = useTabStore((state) => state.tabs);
-  const dockWorkspaceOptions = useMemo(() => workspaceTabs.filter(isWorkspaceTab), [workspaceTabs]);
-  const [dockDirTarget, setDockDirTarget] = useState<{
-    workspacePath: string;
-    workspaceIdentity?: string;
-  } | null>(null);
-  const dockDirTargetIsCurrent =
-    !dockDirTarget ||
-    (dockDirTarget.workspacePath === workspacePath &&
-      (dockDirTarget.workspaceIdentity ?? undefined) === (workspaceIdentity ?? undefined));
   const resolveWorkspaceDirLabel = useCallback(
     (path: string, identity?: string) => {
       if (identity?.trim()) return identity.trim();
@@ -709,21 +770,21 @@ export function ExtensionBrowserPageOverlay({
       ...(workspaceIdentity ? { workspaceIdentity } : {}),
     };
   }, [dockDirTarget, workspaceIdentity, workspacePath]);
-  // 坞当前展示的会话：面板绑定（会话 ↔ 浏览器，天然驻留——切页签、开关面板都不漂移）
-  // 之外，跨目录会话只能「驻留展示」不可绑（dockPinnedSession，最近动作优先）。
+  // 坞当前展示的会话 = 面板绑定的会话（用户拍板 2026-12-10「坞里选谁就绑谁」）：
+  // 跨目录会话同样直接绑定，不再有「驻留展示不可绑」分支——驻留态下模型裸跑、
+  // 既无 ambient 也无 gate，实测两轮逃逸。会话对话订阅跟随绑定条目里的会话 workspace。
   const dockDisplaySession = useMemo(() => {
-    if (dockPinnedSession) {
-      return dockPinnedSession;
-    }
-    if (panelBinding?.sessionId) {
-      return {
-        sessionId: panelBinding.sessionId,
-        workspacePath: workspacePath ?? "",
-        workspaceIdentity,
-      };
-    }
-    return null;
-  }, [dockPinnedSession, panelBinding, workspaceIdentity, workspacePath]);
+    if (!panelBinding?.sessionId) return null;
+    return {
+      sessionId: panelBinding.sessionId,
+      workspacePath: panelBinding.sessionWorkspacePath ?? workspacePath ?? "",
+      ...(panelBinding.sessionWorkspaceIdentity
+        ? { workspaceIdentity: panelBinding.sessionWorkspaceIdentity }
+        : workspaceIdentity
+          ? { workspaceIdentity }
+          : {}),
+    };
+  }, [panelBinding, workspaceIdentity, workspacePath]);
   // ── 书签栏（U3-19 Chrome 语义）：左端入口菜单 + 根层平铺；文件夹下拉、条目右键、导入。
   const [bookmarkFolderDialog, setBookmarkFolderDialog] = useState<{
     mode: "new-folder" | "rename";
@@ -1063,7 +1124,11 @@ export function ExtensionBrowserPageOverlay({
   // 会话身份，所以先把每个存活页签的旧 key 显式 close 掉，再 gen++ 让全部 guest 换 key
   // 重挂、attach 新会话身份。closeTab 校验 payload.sessionId 与 owner 一致，按当前绑定带。
   const handleBindBrowser = useCallback(
-    (sessionId: string | null, sessionTitle?: string) => {
+    (
+      sessionId: string | null,
+      sessionTitle?: string,
+      sessionWorkspace?: { workspacePath?: string; workspaceIdentity?: string },
+    ) => {
       if (!bindWorkspaceKey) return;
       const prev =
         useBrowserPanelBindingStore.getState().byWorkspace[bindWorkspaceKey] ?? null;
@@ -1072,13 +1137,39 @@ export function ExtensionBrowserPageOverlay({
         closeBrowserTabOnMain(tab.id);
       }
       if (sessionId) {
-        useBrowserPanelBindingStore.getState().bindBrowser(bindWorkspaceKey, sessionId, sessionTitle);
+        useBrowserPanelBindingStore
+          .getState()
+          .bindBrowser(bindWorkspaceKey, sessionId, sessionTitle, sessionWorkspace);
       } else {
         useBrowserPanelBindingStore.getState().unbindBrowser(bindWorkspaceKey);
       }
+      // 硬门事实源同步（2026-12-10）：绑定注册表在 main 侧独立于 guest/tabs——面板隐藏
+      // 会销毁 guest，注册表不能跟着失效，否则绑定会话在面板隐藏后逃逸到其他浏览器后端。
+      // 解绑带旧 sessionId 便于诊断；main 端按 workspaceKey 清空重设。
+      void platform.setBrowserPanelBinding?.({
+        workspaceKey: bindWorkspaceKey,
+        sessionId: sessionId ?? prev?.sessionId ?? null,
+        ...(sessionTitle ? { title: sessionTitle } : {}),
+        bound: sessionId != null,
+      }).catch(() => {});
     },
-    [bindWorkspaceKey, closeBrowserTabOnMain],
+    [bindWorkspaceKey, closeBrowserTabOnMain, platform],
   );
+  // 宿主/dev 重启后 main 注册表清空：浮层挂载时把持久化绑定全量重推（硬门事实源恢复）。
+  // 只同步事实，不触发 closeTab/换绑副作用，幂等。
+  useEffect(() => {
+    if (!bindWorkspaceKey) return;
+    const byWorkspace = useBrowserPanelBindingStore.getState().byWorkspace;
+    for (const [workspaceKey, entry] of Object.entries(byWorkspace)) {
+      if (!entry?.sessionId) continue;
+      void platform.setBrowserPanelBinding?.({
+        workspaceKey,
+        sessionId: entry.sessionId,
+        ...(entry.title ? { title: entry.title } : {}),
+        bound: true,
+      }).catch(() => {});
+    }
+  }, [bindWorkspaceKey, platform]);
   const handleCloseBrowserTab = useCallback(
     (tabId: string) => {
       closeBrowserTabOnMain(tabId);
@@ -1092,28 +1183,20 @@ export function ExtensionBrowserPageOverlay({
     setDockPickerOpen(false);
     setDockDraftActive(true);
   }, []);
-  // 草稿首发建会话：同目录 → 面板级绑定（整个浏览器归会话）；跨目录 → 驻留展示
-  // （不可绑），对话继续在坞内，会话落在目标 workspace。两条分支都改写坞的当前对话。
+  // 草稿首发建会话：一律绑定面板（用户拍板 2026-12-10「坞里选谁就绑谁」）。
+  // 会话落在草稿目录（chip 目标或当前 workspace），绑定条目记录其真实 workspace，
+  // 对话订阅与 ambient 查询都跟随它，跨目录不再降级成「驻留展示」。
   const handleDockSessionCreated = useCallback(
     (sessionId: string) => {
-      const target = dockDirTarget;
-      const sameDir =
-        !target ||
-        (target.workspacePath === workspacePath &&
-          (target.workspaceIdentity ?? undefined) === (workspaceIdentity ?? undefined));
       setDockDraftActive(false);
-      if (sameDir) {
-        handleBindBrowser(sessionId);
-        setDockPinnedSession(null);
-      } else {
-        setDockPinnedSession({
-          sessionId,
-          workspacePath: target?.workspacePath ?? workspacePath ?? "",
-          ...(target?.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
-        });
-      }
+      handleBindBrowser(sessionId, undefined, {
+        workspacePath: dockDraftScope.workspacePath,
+        ...(dockDraftScope.workspaceIdentity
+          ? { workspaceIdentity: dockDraftScope.workspaceIdentity }
+          : {}),
+      });
     },
-    [dockDirTarget, handleBindBrowser, workspaceIdentity, workspacePath],
+    [dockDraftScope, handleBindBrowser],
   );
 
   const pluginService: IPluginManagementService =
@@ -1554,6 +1637,7 @@ export function ExtensionBrowserPageOverlay({
             remoteSessionId={remoteSessionId}
             boundSessionId={panelBinding?.sessionId ?? null}
             bindGen={panelBinding?.gen ?? 0}
+            mountGuest={workspaceActive}
             commandRequest={tab.id === commandDispatch?.tabId ? commandDispatch.request : null}
             onChromeStateChange={(state) => handleChromeStateChange(tab.id, state)}
             onPageMetadataChange={(metadata) => handlePageMetadataChange(tab.id, metadata)}
@@ -1952,13 +2036,11 @@ export function ExtensionBrowserPageOverlay({
                   data-testid="extension-browser-dock-bound"
                 >
                   {intl.formatMessage(
-                    { id: dockPinnedSession ? "browser.dockSessionLabel" : "browser.boundTo" },
+                    { id: "browser.boundTo" },
                     {
                       title:
                         resolveSessionTitle(dockDisplaySession.sessionId) ??
-                        (dockPinnedSession
-                          ? null
-                          : panelBinding?.title) ??
+                        panelBinding?.title ??
                         intl.formatMessage({ id: "browser.bindSessionUntitled" }),
                     },
                   )}
@@ -1973,7 +2055,7 @@ export function ExtensionBrowserPageOverlay({
                 >
                   <ListIcon className="size-3.5" aria-hidden="true" />
                 </button>
-                {dockPinnedSession ? null : (
+                {(
                   <button
                     type="button"
                     className="shrink-0 rounded p-1 text-foreground-subtle hover:bg-surface-hover hover:text-foreground"
@@ -2009,6 +2091,9 @@ export function ExtensionBrowserPageOverlay({
                   openTrigger="pane"
                   focused={Boolean(shown)}
                   telemetryVisible={false}
+                  // 草稿首发建会话一律自动绑面板（用户拍板「坞里选谁就绑谁」），首条消息
+                  // 必须已带 bound 路由——绑定发生在消息发出之后，补不上。
+                  browserDraftWillBind
                   workspacePath={dockDraftScope.workspacePath}
                   workspaceIdentity={dockDraftScope.workspaceIdentity || undefined}
                   remoteSessionId={remoteSessionId}
@@ -2068,8 +2153,11 @@ export function ExtensionBrowserPageOverlay({
                   handleBindBrowser(
                     activeSessionId,
                     resolveSessionTitle(activeSessionId) ?? undefined,
+                    {
+                      workspacePath: workspacePath ?? undefined,
+                      ...(workspaceIdentity ? { workspaceIdentity } : {}),
+                    },
                   );
-                  setDockPinnedSession(null);
                   setDockPickerOpen(false);
                 }}
               >
@@ -2107,8 +2195,15 @@ export function ExtensionBrowserPageOverlay({
                     )}
                     data-testid="extension-browser-dock-row"
                     onClick={() => {
-                      handleBindBrowser(task.taskId, task.title);
-                      setDockPinnedSession(null);
+                      // 选中即绑定（用户拍板 2026-12-10「坞里选谁就绑谁」）：面板级绑定
+                      // 不限制会话 workspace，跨目录也一样 close+rebind，对话订阅跟随
+                      // 绑定条目里的会话 workspace。
+                      handleBindBrowser(task.taskId, task.title, {
+                        workspacePath: task.workspacePath,
+                        ...(task.workspaceIdentity
+                          ? { workspaceIdentity: task.workspaceIdentity }
+                          : {}),
+                      });
                       setDockPickerOpen(false);
                     }}
                   >
@@ -2120,7 +2215,30 @@ export function ExtensionBrowserPageOverlay({
                         </span>
                       ) : null}
                     </span>
-                    {bound ? <Link2Icon className="size-3 shrink-0" aria-hidden="true" /> : null}
+                    {bound ? (
+                      // 行尾解绑动作（span 而非嵌套 button）：用户反馈「想换绑但没地方解绑」——
+                      // 点行是换绑，这里给独立解绑，标题行链条图标仍是快捷解绑。
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        aria-label={intl.formatMessage({ id: "browser.unbindSession" })}
+                        title={intl.formatMessage({ id: "browser.unbindSession" })}
+                        className="shrink-0 rounded p-1 text-primary hover:bg-surface-hover"
+                        data-testid="extension-browser-dock-row-unbind"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleBindBrowser(null);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          handleBindBrowser(null);
+                        }}
+                      >
+                        <Link2OffIcon className="size-3 shrink-0" aria-hidden="true" />
+                      </span>
+                    ) : null}
                   </button>
                 );
               })

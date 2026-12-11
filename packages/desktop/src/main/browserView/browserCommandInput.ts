@@ -1,4 +1,5 @@
 import type { BrowserKeyModifier, BrowserMouseButton } from "@zcode/shared";
+import { pulseCursorClick, syncCursorAt } from "./browserCommandCursor.js";
 import { RESOLVE_SCRIPT } from "./browserCommandScripts.js";
 import type { BrowserPoint, ControlledView } from "./browserCommandTypes.js";
 
@@ -129,6 +130,7 @@ export async function dispatchClickAt(
   const clickCount = doubleClick ? 2 : 1;
   // modifiers=0 时不带该字段，保持与既有单测（不含 modifiers 的断言）一致。
   const mod = modifiers > 0 ? { modifiers } : {};
+  await syncCursorAt(view, center);
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseMoved",
     x: center.cx,
@@ -143,6 +145,7 @@ export async function dispatchClickAt(
     clickCount,
     ...mod,
   });
+  await pulseCursorClick(view);
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseReleased",
     x: center.cx,
@@ -165,6 +168,7 @@ export async function dispatchDrag(
 ): Promise<void> {
   const mod = modifiers > 0 ? { modifiers } : {};
   const STEPS = 10;
+  await syncCursorAt(view, from);
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseMoved",
     x: from.cx,
@@ -191,6 +195,7 @@ export async function dispatchDrag(
       ...mod,
     });
   }
+  await syncCursorAt(view, to);
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseReleased",
     x: to.cx,
@@ -210,6 +215,7 @@ export async function dispatchDragPath(
   const [first, ...rest] = path;
   if (!first) throw new Error("cua_drag requires a non-empty path");
   const mod = modifiers > 0 ? { modifiers } : {};
+  await syncCursorAt(view, first);
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseMoved",
     x: first.x,
@@ -238,6 +244,7 @@ export async function dispatchDragPath(
       });
     }
   } finally {
+    await syncCursorAt(view, last);
     await view.cdp.send("Input.dispatchMouseEvent", {
       type: "mouseReleased",
       x: last.x,
@@ -258,6 +265,7 @@ export async function dispatchScrollGesture(
   modifiers = 0,
 ): Promise<void> {
   const mod = modifiers > 0 ? { modifiers } : {};
+  await syncCursorAt(view, point);
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseMoved",
     x: point.cx,

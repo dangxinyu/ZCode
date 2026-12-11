@@ -224,7 +224,11 @@ export function spawnHostProcess(
       command: unknown;
     }) => Promise<{ ok: boolean; [k: string]: unknown }>;
     /** host → main：请求 browser-use 动态后端（Chrome 扩展桥）发现列表；缺省返回空列表。 */
-    handleBrowserListRequest?: () => Promise<BrowserBackendDescriptor[]>;
+    handleBrowserListRequest?: () => Promise<{
+      browsers: BrowserBackendDescriptor[];
+      /** 面板级绑定硬门：当前已绑定浏览器面板的会话 id 集合（host 据此裁剪 discovery 列表）。 */
+      panelBoundSessionIds: string[];
+    }>;
     /** Host 已完成附件授权后，由 Main 将本地视频 realpath 加入精确协议授权集合。 */
     authorizeLocalMediaPreviewPath?: (path: string) => Promise<string>;
   },
@@ -464,13 +468,16 @@ export function spawnHostProcess(
       // host 侧仍保留本地 iab descriptor，不能因扩展桥故障阻断 browser-use。
       const requestId = result.data.requestId;
       const listHandler = dependencies.handleBrowserListRequest;
-      void (listHandler ? listHandler() : Promise.resolve([] as BrowserBackendDescriptor[]))
-        .catch(() => [] as BrowserBackendDescriptor[])
-        .then((browsers) => {
+      void (listHandler
+        ? listHandler()
+        : Promise.resolve({ browsers: [] as BrowserBackendDescriptor[], panelBoundSessionIds: [] as string[] }))
+        .catch(() => ({ browsers: [] as BrowserBackendDescriptor[], panelBoundSessionIds: [] as string[] }))
+        .then(({ browsers, panelBoundSessionIds }) => {
           child.postMessage({
             type: HostMessageTypes.BrowserListResult,
             requestId,
             browsers,
+            panelBoundSessionIds,
           });
         });
       return;

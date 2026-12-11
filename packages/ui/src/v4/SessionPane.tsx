@@ -1,5 +1,7 @@
 import { resolveSelectionSideInheritedModel } from "@/lib/selectionSideInheritedModel.js";
 import { useStartPlanRecommendation } from "@/hooks/useStartPlanRecommendation.js";
+import { useBrowserPanelBindingStore } from "@/browser-use/browserTabBindingStore.js";
+import { useExtensionBrowserSurfaceStore } from "@/extensionPanels/extensionBrowserSurfaceStore.js";
 import type { SessionCreateSource } from "@zcode/shared";
 import { reportSessionCreate } from "@/lib/sessionCreateTelemetry.js";
 import { getLocalTtftObserver } from "@/v4/telemetry/localTtftObserver.js";
@@ -312,6 +314,8 @@ export interface SessionPaneProps {
   isDesktop?: boolean;
   provider?: ZCodeProvider;
   onSessionCreated?: (sessionId: string) => void;
+  /** 坞内草稿同目录首发：会话创建后即绑定浏览器面板，首条消息也带 bound 路由。 */
+  browserDraftWillBind?: boolean;
   /** deleteSession：删除当前会话后回到 draft（shell 起新草稿）。 */
   onSessionDeleted?: () => void;
   /** 隐藏副屏的 child 已不存在时，由宿主移除对应 tab。 */
@@ -508,6 +512,7 @@ export function SessionPane({
   remoteSessionId,
   isDesktop = false,
   provider,
+  browserDraftWillBind = false,
   onSessionCreated,
   onSelectionSideChatUnavailable,
   focused = true,
@@ -1122,6 +1127,44 @@ export function SessionPane({
   );
 
   const workspaceKey = workspaceIdentity?.trim() || workspacePath;
+  // 坞 pane 的浏览器 ambient（用户拍板 2026-12-10「会话要能操控浏览器」）：仅在会话坞
+  // pane 且面板绑定本会话时随提交注入（tabCount/currentUrl/bound），让模型知道自己
+  // 可经 browser.user 接管页签；主聊天区等普通模式不带——操控感知不漏出浏览器之外。
+  // 绑定条目存在面板 workspace 桶下，但坞里可绑定任意目录的会话（用户拍板
+  // 「坞里选谁就绑谁」）——ambient 查询按 sessionId 全桶扫描，不能按本 pane 的
+  // workspaceKey 查（跨目录绑定时两把 key 不同，查不到就裸跑）。
+  const dockPanelBinding = useBrowserPanelBindingStore((state) => {
+    if (!sessionId) return undefined;
+    for (const entry of Object.values(state.byWorkspace)) {
+      if (entry?.sessionId === sessionId) return entry;
+    }
+    return undefined;
+  });
+  const dockSurfaceTabs = useExtensionBrowserSurfaceStore((state) => state.tabs);
+  const dockSurfaceActiveTabId = useExtensionBrowserSurfaceStore((state) => state.activeTabId);
+  const browserAmbientContext = useMemo(() => {
+    if (paneId !== "browser-session-dock" || dockSurfaceTabs.length === 0) return null;
+    const activeTab =
+      dockSurfaceTabs.find((tab) => tab.id === dockSurfaceActiveTabId) ?? dockSurfaceTabs[0];
+    if (!activeTab) return null;
+    // 草稿首发（同目录）：sessionId 尚未生成、绑定在 onSessionCreated 之后发生，但绑定
+    // 已注定——首条消息不带 bound 路由，模型就没有任何指引去调 control-browser skill。
+    const buildContext = () => ({
+      tabCount: dockSurfaceTabs.length,
+      ...(activeTab.lastUrl ? { currentUrl: activeTab.lastUrl } : {}),
+      bound: true,
+    });
+    if (!sessionId) return browserDraftWillBind ? buildContext() : null;
+    if (dockPanelBinding?.sessionId !== sessionId) return null;
+    return buildContext();
+  }, [
+    browserDraftWillBind,
+    dockPanelBinding,
+    dockSurfaceActiveTabId,
+    dockSurfaceTabs,
+    paneId,
+    sessionId,
+  ]);
   const workspaceConfigOptions = useZCodeSessionStore(
     (store) => store.getWorkspaceState(workspacePath, workspaceIdentity).configOptions,
   );
@@ -2810,6 +2853,7 @@ export function SessionPane({
                 ...submission,
                 ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
                 ...(sharedContextRefs?.length ? { context_refs: sharedContextRefs } : {}),
+                ...(browserAmbientContext ? { browserAmbientContext } : {}),
               },
               prewarm.sessionId,
               undefined,
@@ -2914,6 +2958,7 @@ export function SessionPane({
             attachments: readyAttachments,
             ...submission,
             ...(sharedContextRefs?.length ? { context_refs: sharedContextRefs } : {}),
+            ...(browserAmbientContext ? { browserAmbientContext } : {}),
           },
           newSessionId,
           undefined,
@@ -2938,6 +2983,7 @@ export function SessionPane({
           text: effectiveText,
           ...submission,
           ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
+          ...(browserAmbientContext ? { browserAmbientContext } : {}),
           ...(options?.requestedDelivery
             ? {
                 // 立即发送曾先投影 QueueItem，再等待二次

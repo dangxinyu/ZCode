@@ -451,6 +451,8 @@ export interface ExecuteTurnOptionsBase {
   browserAmbientContext?: {
     tabCount: number;
     currentUrl?: string;
+    /** 会话已绑定浏览器面板（用户显式授权）：ambient 随附接管用法指引。 */
+    bound?: boolean;
   };
   continueActiveTargetAfterTurn?: boolean;
   displayInput?: string;

@@ -19,12 +19,23 @@ export interface BrowserBindingEntry {
   gen: number;
   /** 绑定时的会话标题（chip 展示用；新建会话在首条消息前可能拿不到标题）。 */
   title?: string;
+  /**
+   * 会话所属 workspace（坞里可绑定任意目录的会话，会话对话订阅要跟随它，不能拿面板
+   * 的 workspace 凑）。同目录绑定时与桶 key 等价；跨目录绑定是唯一信息源。
+   */
+  sessionWorkspacePath?: string;
+  sessionWorkspaceIdentity?: string;
   boundAt: number;
 }
 
 interface BrowserPanelBindingState {
   byWorkspace: Record<string, BrowserBindingEntry | undefined>;
-  bindBrowser: (workspaceKey: string, sessionId: string, title?: string) => void;
+  bindBrowser: (
+    workspaceKey: string,
+    sessionId: string,
+    title?: string,
+    sessionWorkspace?: { workspacePath?: string; workspaceIdentity?: string },
+  ) => void;
   unbindBrowser: (workspaceKey: string) => void;
 }
 
@@ -47,6 +58,12 @@ function loadPersisted(): Record<string, BrowserBindingEntry | undefined> {
         sessionId: candidate.sessionId,
         gen: candidate.gen,
         ...(typeof candidate.title === "string" && candidate.title ? { title: candidate.title } : {}),
+        ...(typeof candidate.sessionWorkspacePath === "string" && candidate.sessionWorkspacePath
+          ? { sessionWorkspacePath: candidate.sessionWorkspacePath }
+          : {}),
+        ...(typeof candidate.sessionWorkspaceIdentity === "string" && candidate.sessionWorkspaceIdentity
+          ? { sessionWorkspaceIdentity: candidate.sessionWorkspaceIdentity }
+          : {}),
         boundAt: typeof candidate.boundAt === "number" ? candidate.boundAt : 0,
       };
     }
@@ -67,13 +84,19 @@ function persist(byWorkspace: Record<string, BrowserBindingEntry | undefined>): 
 export const useBrowserPanelBindingStore = create<BrowserPanelBindingState>(
   (setState, getState) => ({
     byWorkspace: loadPersisted(),
-    bindBrowser: (workspaceKey, sessionId, title) => {
+    bindBrowser: (workspaceKey, sessionId, title, sessionWorkspace) => {
       const { byWorkspace } = getState();
       const prev = byWorkspace[workspaceKey];
       const entry: BrowserBindingEntry = {
         sessionId,
         gen: (prev?.gen ?? 0) + 1,
         ...(title ? { title } : {}),
+        ...(sessionWorkspace?.workspacePath
+          ? { sessionWorkspacePath: sessionWorkspace.workspacePath }
+          : {}),
+        ...(sessionWorkspace?.workspaceIdentity
+          ? { sessionWorkspaceIdentity: sessionWorkspace.workspaceIdentity }
+          : {}),
         boundAt: Date.now(),
       };
       const nextByWorkspace = { ...byWorkspace, [workspaceKey]: entry };

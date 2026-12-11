@@ -117,6 +117,12 @@ export const readRootPackageVersion = async ({ root = projectRoot } = {}) => {
     throw new Error(rootPackageVersionError);
   }
 
+  // dev:local-cli 运行态版本标识（2026-12-10）：dev 与正式版请求头完全同源，
+  // 排查时无法从 x-zcode-app-version / User-Agent 区分会话来自哪个客户端。
+  // ZCODE_DEV_BUILD=1 由 pre-dev:local-cli 注入，正式打包链路不设置，版本保持原样。
+  if (process.env.ZCODE_DEV_BUILD === "1") {
+    return `${packageJson.version}-dev`;
+  }
   return packageJson.version;
 };
 

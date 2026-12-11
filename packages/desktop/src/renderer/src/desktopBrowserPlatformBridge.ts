@@ -14,6 +14,7 @@ type DesktopBrowserPlatformBridge = Pick<
   | "browserDevtoolsDock"
   | "userscriptFetchUrl"
   | "browserViewCloseTab"
+  | "setBrowserPanelBinding"
   | "browserViewReportResidency"
   | "browserViewSuspendReady"
   | "browserViewEnsureResident"
@@ -55,6 +56,8 @@ export const desktopBrowserPlatformBridge = {
     Promise.resolve({ ok: false, error: "not_supported" }),
   browserViewCloseTab: (payload) =>
     window.zcode.browserViewCloseTab?.(payload) ?? Promise.resolve(),
+  setBrowserPanelBinding: (payload) =>
+    window.zcode.setBrowserPanelBinding?.(payload) ?? Promise.resolve(),
   browserViewReportResidency: (payload) =>
     window.zcode.browserViewReportResidency?.(payload) ?? Promise.resolve(),
   browserViewSuspendReady: (payload) =>

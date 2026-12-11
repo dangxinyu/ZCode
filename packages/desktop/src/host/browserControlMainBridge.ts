@@ -39,6 +39,7 @@ interface BrowserExecuteRequestMessage {
 interface BrowserListRequestMessage {
   type: typeof HostResponseTypes.BrowserListRequest;
   requestId: string;
+  sessionId?: string;
 }
 
 type BrowserBridgeRequestMessage = BrowserExecuteRequestMessage | BrowserListRequestMessage;
@@ -46,6 +47,8 @@ type BrowserBridgeRequestMessage = BrowserExecuteRequestMessage | BrowserListReq
 interface BrowserListResultMessage {
   requestId: string;
   browsers: BrowserBackendDescriptor[];
+  /** 面板级绑定硬门：main 侧当前已绑定浏览器面板的会话 id 集合。 */
+  panelBoundSessionIds?: string[];
 }
 
 interface BrowserExecuteResultMessage {
@@ -122,7 +125,7 @@ function isExtensionBrowserId(browserId: unknown): browserId is string {
 }
 
 interface BrowserControlMainBridge {
-  list(): Promise<BrowserBackendDescriptor[]>;
+  list(input?: { sessionId?: string }): Promise<BrowserBackendDescriptor[]>;
   execute(input: {
     requestId?: string;
     browserId?: string;
@@ -161,6 +164,13 @@ export function createBrowserControlMainBridge(deps: {
   const pending = new Map<string, PendingEntry>();
   /** 动态后端列表的 pending：value 即结算回调（timer 在闭包内自理，迟到结果失效于 delete 检查）。 */
   const pendingListRequests = new Map<string, (browsers: BrowserBackendDescriptor[]) => void>();
+  /**
+   * 面板级绑定硬门（2026-12-10，用户拍板「坞里打开的会话只能走面板这一个浏览器，代码层禁止」）：
+   * main 在每次 discovery 往返时回传当前绑定会话集合；host 据此裁剪 discovery 列表（绑定
+   * 会话只看得见内置面板后端），并在 execute 侧直接拒绝其他后端与 newTab。main 的
+   * execute 路径还有权威复核（browserGuestManager.isSessionPanelBound），这里只是前置快筛。
+   */
+  const panelBoundSessionIds = new Set<string>();
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const listTimeoutMs = deps.listTimeoutMs ?? DEFAULT_LIST_TIMEOUT_MS;
   const browserId = `iab:${randomUUID()}`;
@@ -171,7 +181,7 @@ export function createBrowserControlMainBridge(deps: {
     return true;
   };
   /** 动态后端发现列表：一次有界往返。超时/失败都按空列表结算——扩展桥没起来或卡死时，discovery 仍要返回 iab。 */
-  const requestExtensionDescriptors = (): Promise<BrowserBackendDescriptor[]> =>
+  const requestExtensionDescriptors = (sessionId?: string): Promise<BrowserBackendDescriptor[]> =>
     new Promise((resolve) => {
       const requestId = randomUUID();
       const timer = setTimeout(() => {
@@ -182,7 +192,7 @@ export function createBrowserControlMainBridge(deps: {
         resolve(browsers);
       });
       try {
-        deps.postToMain({ type: HostResponseTypes.BrowserListRequest, requestId });
+        deps.postToMain({ type: HostResponseTypes.BrowserListRequest, requestId, sessionId });
       } catch {
         clearTimeout(timer);
         pendingListRequests.delete(requestId);
@@ -193,9 +203,14 @@ export function createBrowserControlMainBridge(deps: {
   const descriptor = createIabBrowserBackendDescriptor(browserId, browserGeneration);
 
   return {
-    async list(): Promise<BrowserBackendDescriptor[]> {
+    async list(input?: { sessionId?: string }): Promise<BrowserBackendDescriptor[]> {
+      const sessionId = input?.sessionId;
       // iab descriptor 本地合成（与 main 无往返）；扩展桥等动态后端走一次有界往返。
-      const extensions = await requestExtensionDescriptors();
+      const extensions = await requestExtensionDescriptors(sessionId);
+      if (sessionId && panelBoundSessionIds.has(sessionId)) {
+        // 绑定会话只看得见内置面板后端——Chrome 扩展 / headless CDP 一律不进 discovery。
+        return [descriptor];
+      }
       return [descriptor, ...extensions];
     },
 
@@ -244,6 +259,34 @@ export function createBrowserControlMainBridge(deps: {
           },
           elapsedMs: 0,
         };
+      }
+      // 面板级绑定硬门（前置快筛；main 侧 execute 路径有权威复核）：绑定会话禁止
+      // 其他浏览器后端，也禁止 newTab 绕过面板 UI（页签由界面管理，claim + goto 即可）。
+      if (panelBoundSessionIds.has(sessionId)) {
+        if (extensionBrowser) {
+          return {
+            ok: false,
+            error: {
+              code: "backend_unavailable",
+              message:
+                "本会话已绑定内置浏览器面板（浏览器坞）：只能操作面板内的页签，禁止使用其他浏览器后端。请先 browser.user.openTabs() / claimTab 接管面板页签。",
+              sideEffect: "none",
+            },
+            elapsedMs: 0,
+          };
+        }
+        if (command.method === "newTab") {
+          return {
+            ok: false,
+            error: {
+              code: "backend_unavailable",
+              message:
+                "面板页签由界面管理：请在面板里手动新开页签，或对 openTabs() 返回的现有页签 claim 后用 tab.goto(url) 导航。不要用 tabs.new()。",
+              sideEffect: "none",
+            },
+            elapsedMs: 0,
+          };
+        }
       }
       const targetBrowserId = extensionBrowser?.browserId ?? browserId;
       const targetBrowserGeneration = extensionBrowser?.browserGeneration ?? browserGeneration;
@@ -421,6 +464,10 @@ export function createBrowserControlMainBridge(deps: {
 
     /** main 回传动态后端发现列表时由 host 消息分派调用；迟到结果忽略。 */
     handleListResult(message: BrowserListResultMessage): void {
+      if (message.panelBoundSessionIds) {
+        panelBoundSessionIds.clear();
+        for (const id of message.panelBoundSessionIds) panelBoundSessionIds.add(id);
+      }
       pendingListRequests.get(message.requestId)?.(message.browsers);
     },
 

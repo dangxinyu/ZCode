@@ -93,6 +93,7 @@ export function UnifiedBrowserView({
   browserResizeBaselineVersion,
   screenshotSurfaceRequest,
   deferEmptyGuest = false,
+  revealEmptyGuest = false,
   initialHumanViewportPreference,
   onHumanViewportPreferenceChange,
   reportResidency = true,
@@ -144,6 +145,8 @@ export function UnifiedBrowserView({
   screenshotSurfaceRequest?: BrowserViewScreenshotSurfacePreparePayload | null;
   /** human 空白 tab 延迟创建 guest；agent/browser-use 必须保持创建期 attach。 */
   deferEmptyGuest?: boolean;
+  /** 绑定态空页签直接显示真实 about:blank guest（光标/截图/交互的真实渲染面），不盖占位。 */
+  revealEmptyGuest?: boolean;
   /** 仅 human Browser surface 传入；Agent Browser Use 必须保持 undefined。 */
   initialHumanViewportPreference?: EmbeddedBrowserViewportPreference;
   /** 只接收 human UI 主动变更；Agent viewport event 不得调用。 */
@@ -1423,8 +1426,14 @@ export function UnifiedBrowserView({
 
   // 把 addressValue 草稿纳入空置态判断后，用户只要开始输入、尚未回车，
   // 就会提前隐藏空置态并裸露 webview。空置态只由已确认导航与加载/错误状态决定。
+  // 绑定态空页签（revealEmptyGuest）不显示占位：guest 是真实的 about:blank 渲染面，
+  // 虚拟光标画在它上面——之前占位盖住 + webview visibility:hidden，模型把光标挪到
+  // 「页面中心」用户却什么也看不到（实测三轮）。
   const isEmptyBrowserState =
-    !hasNavigated && !browserState.isLoading && !browserState.errorMessage;
+    !hasNavigated &&
+    !browserState.isLoading &&
+    !browserState.errorMessage &&
+    !revealEmptyGuest;
   const shouldMountWebview =
     !deferEmptyGuest || isResidencyRestore || hasNavigated || hasInitialNavigation;
   // bootstrap src 读 guestBootstrapSrcRef（挂载期冻结，见声明处注释）——渲染期现算会让

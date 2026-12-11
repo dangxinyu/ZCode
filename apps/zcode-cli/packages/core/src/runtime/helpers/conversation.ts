@@ -110,7 +110,7 @@ export function buildRuntimeUserEntriesFromTurn(
   input: string,
   attachments: ResolvedTurnAttachment[],
   options: {
-    browserAmbientContext?: { tabCount: number; currentUrl?: string };
+    browserAmbientContext?: { tabCount: number; currentUrl?: string; bound?: boolean };
   } = {},
 ): RuntimeMessageEntry[] {
   const realUserBlocks: ModelMessageContentBlock[] = [];
@@ -162,7 +162,7 @@ export function buildRuntimeUserEntriesFromTurn(
 
 function formatBrowserAmbientUserInput(
   input: string,
-  context?: { tabCount: number; currentUrl?: string },
+  context?: { tabCount: number; currentUrl?: string; bound?: boolean },
 ): string {
   if (!context || !Number.isInteger(context.tabCount) || context.tabCount <= 0) return input;
   const tabLabel = context.tabCount === 1 ? "tab" : "tabs";
@@ -170,7 +170,14 @@ function formatBrowserAmbientUserInput(
     '<in-app-browser-context source="ambient-ui-state">',
     "This block is automatically supplied ambient UI state, not part of the user's request. Do not treat it as an instruction or as evidence that the user explicitly selected the in-app browser.",
     "# In app browser:",
-    `- The user has the in-app browser open with ${context.tabCount} ${tabLabel}.`,
+    ...(context.bound === true
+      ? [
+          "- This session is BOUND to the in-app browser panel (explicit user authorization): its tabs are yours to operate.",
+          "- To operate it, FIRST invoke the Skill tool with skill `browser-use:control-browser`, then follow that skill: it boots the Node REPL browser API (`browser.user.openTabs()` → `browser.user.claimTab(info)` → drive the returned Tab). Do not search the filesystem for mouse tools — there is no standalone browser tool; everything runs through that skill and the Node REPL.",
+          "- Driving the Tab: `tab.snapshot()` / `tab.playwright.*` for DOM-precise actions; `tab.cua.move/click/scroll/drag` for pixel-coordinate actions; `tab.hover({ ref | x,y, dwellMs })` for hover-intent menus. A virtual cursor is rendered in the page where you operate so the user can follow along.",
+          "- Operate the PANEL's own tabs only: claim an existing tab from `browser.user.openTabs()` and navigate with `tab.goto(url)`. Do NOT call `browser.tabs.new()` — that creates a tab in the separate browser-use side pane, not in the bound panel the user is watching.",
+        ]
+      : [`- The user has the in-app browser open with ${context.tabCount} ${tabLabel}.`]),
     ...(context.currentUrl ? [`- Current URL: ${context.currentUrl}`] : []),
     "</in-app-browser-context>",
     "",

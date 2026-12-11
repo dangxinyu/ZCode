@@ -420,6 +420,7 @@ export const browserCommandSchema = z.discriminatedUnion("method", [
     .strict(),
   z.object({ method: z.literal("getState"), tabId: z.string().optional() }).strict(),
   // hover：移动鼠标到元素(ref)或坐标(x,y)，触发 hover 态（cua move / dom_cua 定位后 move）。
+  // dwellMs：到位后驻留等待 N ms（hover-intent 防抖菜单），缺省即时返回。
   z
     .object({
       method: z.literal("hover"),
@@ -427,6 +428,7 @@ export const browserCommandSchema = z.discriminatedUnion("method", [
       x: z.number().optional(),
       y: z.number().optional(),
       modifiers: z.array(browserKeyModifierSchema).optional(),
+      dwellMs: z.number().int().positive().max(5000).optional(),
       tabId: z.string().optional(),
     })
     .strict(),

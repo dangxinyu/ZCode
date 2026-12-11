@@ -432,6 +432,16 @@ function safeNumber(read: () => number | undefined): number | undefined {
 export class BrowserGuestManager {
   private readonly tabs = new Map<string, ManagedTab>();
 
+  /**
+   * 面板级绑定注册表（2026-12-10）：renderer bind/unbind 经 IPC 显式通知。独立于 tabs——
+   * guest 销毁/面板隐藏只影响 tabs 存活，不能动摇「该会话已绑定面板」这个事实，
+   * 否则硬门在面板隐藏瞬间失效（实测：mountGuest=false → guest destroyed → 逃逸到 Chrome）。
+   */
+  private readonly panelBindings = new Map<
+    string,
+    { workspaceKey: string; title?: string; boundAt: number }
+  >();
+
   /** 资源管理器：当前仍活着的浏览器 guest webContents id，用于把其 renderer 归到内置插件 browser-use */
   listGuestWebContentsIds(): number[] {
     const ids: number[] = [];
@@ -1221,6 +1231,22 @@ export class BrowserGuestManager {
     }
 
     if (command.method === "newTab") {
+      // 影子页签封堵（用户拍板 2026-12-11「需要内置浏览器时绑定新浏览器并跳过去」）：
+      // main 不再创建 iab-tab: 页签——它不在面板 UI 里，模型在影子页签上操作用户看不见
+      // （「开错浏览器」的暗道）。面板页签由 renderer surface store 管理，模型的新开需求
+      // 一律引导用户/面板完成。
+      return this.withMeta(
+        {
+          ok: false,
+          error: {
+            code: "backend_unavailable",
+            message:
+              "面板页签由浏览器面板 UI 管理：请在面板里手动新开页签（+ 号），或对 browser.user.openTabs() 返回的现有页签 claimTab 后用 tab.goto(url) 导航。",
+            sideEffect: "none",
+          },
+        },
+        context,
+      );
       const tab = this.createTab(context);
       running.tabId = tab.tabId;
       this.refreshRuntimeProtection(tab.tabId);
@@ -1253,7 +1279,7 @@ export class BrowserGuestManager {
             message:
               "tabId" in command && command.tabId
                 ? `browser tab '${command.tabId}' is not visible in the current context. ${TAB_CONTEXT_RECOVERY_HINT}`
-                : "browser tab is unavailable",
+                : "browser tab is unavailable. 面板页签由浏览器面板 UI 管理：请在面板里新开页签后重试。",
           },
           elapsedMs: Date.now() - startedAt,
         },
@@ -2524,6 +2550,9 @@ export class BrowserGuestManager {
     // 凭空再开一个空 tab，也会让 tabs.list() 报的 active 与实际落点不一致。
     const recent = this.ownedTabs(context).at(-1);
     if (recent) return recent;
+    // 影子页签封堵：非 legacy 上下文不再隐式创建 iab-tab:（同 newTab 的理由）。返回
+    // undefined 让命令得到「找不到页签」+ 引导，而不是静默落到用户看不见的页签上。
+    if (!context.legacy) return undefined;
     return this.createTab(context, context.legacy ? context.sessionId : undefined, true);
   }
 
@@ -2643,15 +2672,71 @@ export class BrowserGuestManager {
   }
 
   private canClaimUserTab(tab: ManagedTab, context: InternalExecutionContext): boolean {
-    return (
+    // 旧内置浏览器（side-pane，iab-tab: 前缀）整体退出 browser-use 可操作范围
+    //（用户拍板 2026-12-11「绑定新浏览器后废弃旧内置浏览器」）：两套体系共存时模型
+    // 可能 claim 到旧 IAB 页签——那不是面板的页面，光标/截图全部错位。
+    if (tab.tabId.startsWith("iab-tab:")) return false;
+    const baseMatch =
       tab.origin === "user" &&
       tab.claimable &&
       tab.lifecycle !== "closed" &&
       tab.owner.windowId === context.windowId &&
       tab.owner.workspaceKey === context.workspaceKey &&
       (tab.owner.remoteSessionId ?? "") === (context.remoteSessionId ?? "") &&
-      tab.owner.sessionId === context.sessionId
+      tab.owner.sessionId === context.sessionId;
+    if (baseMatch) return true;
+    // 面板级绑定会话的 scope 豁免（2026-12-10「坞里选谁就绑谁」）：坞里可绑定任意目录
+    // 的会话，guest 页签的 owner.workspaceKey 是面板 workspace，不等于会话的 workspace——
+    // 绑定事实（注册表）优先于 scope 匹配，否则跨目录绑定后 openTabs/claim 全部落空。
+    return (
+      tab.origin === "user" &&
+      tab.claimable &&
+      tab.lifecycle !== "closed" &&
+      tab.owner.windowId === context.windowId &&
+      tab.owner.sessionId === context.sessionId &&
+      tab.tabId.startsWith("browser-plugin:") &&
+      this.isSessionPanelBound(context.sessionId)
     );
+  }
+
+  /**
+   * 面板级绑定硬门（2026-12-10，用户拍板「坞里打开的会话只能走面板这一个浏览器，代码层禁止」）：
+   * 会话在 browser-plugin 面板页签注册表里有 owner 记录 = 该会话已被面板绑定。绑定会话
+   * 禁止使用其他浏览器后端（Chrome 扩展 / headless CDP），也不允许 newTab 绕过面板 UI。
+   */
+  isSessionPanelBound(sessionId: string): boolean {
+    if (!sessionId || sessionId === "unscoped") return false;
+    return this.panelBindings.has(sessionId);
+  }
+
+  /** 全部面板绑定会话 id（供 host 过滤 discovery 列表；unscoped 哨兵不计）。 */
+  panelBoundSessionIds(): string[] {
+    return [...this.panelBindings.keys()];
+  }
+
+  /**
+   * renderer 面板绑定/解绑通知。sessionId=null 解绑 workspaceKey 下当前绑定的会话；
+   * 同 workspace 换绑时 renderer 先发解绑（或直接以新绑定覆盖）。每 workspace 单绑定，
+   * 覆盖前先清掉该 workspace 上旧的绑定条目。
+   */
+  setSessionPanelBinding(payload: {
+    workspaceKey: string;
+    sessionId: string | null;
+    title?: string;
+    bound: boolean;
+  }): void {
+    const workspaceKey = payload.workspaceKey?.trim();
+    if (!workspaceKey) return;
+    for (const [existingId, entry] of [...this.panelBindings]) {
+      if (entry.workspaceKey === workspaceKey) this.panelBindings.delete(existingId);
+    }
+    if (payload.bound && payload.sessionId && payload.sessionId !== "unscoped") {
+      this.panelBindings.set(payload.sessionId, {
+        workspaceKey,
+        ...(payload.title ? { title: payload.title } : {}),
+        boundAt: Date.now(),
+      });
+    }
   }
 
   private openUserTabs(context: InternalExecutionContext): ManagedTab[] {
@@ -2661,12 +2746,21 @@ export class BrowserGuestManager {
   }
 
   private hasDiscoverableUserPage(tab: ManagedTab): boolean {
+    if (tab.tabId.startsWith("iab-tab:")) return false;
     const url = tab.guest
       ? safeStr(() => tab.guest!.getURL(), tab.cachedUrl).trim()
       : tab.cachedUrl.trim();
-    // 已 mount 的 human webview 在首次导航前会以 about:blank/空 URL ready。
-    // 这只是 UI 占位态，不是可供 agent 认领的用户页面；受控 tabs.list() 不受此过滤影响。
-    return url.length > 0 && url !== "about:blank";
+    if (url.length > 0 && url !== "about:blank") return true;
+    // 面板级绑定（2026-12-10）：绑定面板的空白页签是会话名下资产，必须可发现——
+    // 否则模型 openTabs 拿到空列表会误判「面板没有页面」而去 tabs.new() 自开 IAB
+    // 页签（与用户正在看的面板冲突）。仅限面板页签（browser-plugin 前缀）且已绑定
+    // 会话；IAB 侧边浏览器的 about:blank 占位仍按原语义隐藏。
+    return (
+      url === "about:blank" &&
+      tab.tabId.startsWith("browser-plugin:") &&
+      tab.owner.sessionId !== "unscoped" &&
+      tab.owner.sessionId != null
+    );
   }
 
   private claimTab(tab: ManagedTab, context: InternalExecutionContext): ManagedTab {

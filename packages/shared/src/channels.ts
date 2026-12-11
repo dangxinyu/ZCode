@@ -225,6 +225,8 @@ export const PlatformChannels = {
   BrowserViewViewportChanged: "zcode:browser-view-viewport-changed",
   /** Main → Renderer：截图前请求 owner renderer 准备后台 guest 合成表面。 */
   BrowserViewScreenshotSurfacePrepare: "zcode:browser-view-screenshot-surface-prepare",
+  /** Renderer → Main：面板级绑定/解绑通知，main 硬门事实源（不依赖 guest 存活）。 */
+  BrowserPanelBindingFromRenderer: "zcode:browser-panel-binding-from-renderer",
   /** Renderer → Main：目标 guest 连续两个 animation frame 的 viewport 已稳定。 */
   BrowserViewScreenshotSurfaceReady: "zcode:browser-view-screenshot-surface-ready",
   /** Main → Renderer：截图结束或准备失败，释放临时后台合成层。 */
@@ -1033,6 +1035,10 @@ export interface PlatformChannelMap {
   };
   [PlatformChannels.BrowserViewCloseTabFromRenderer]: {
     request: BrowserViewCloseTabRequest;
+    response: void;
+  };
+  [PlatformChannels.BrowserPanelBindingFromRenderer]: {
+    request: import("./platform.js").BrowserPanelBindingNotifyRequest;
     response: void;
   };
   [PlatformChannels.BrowserViewReportResidency]: {

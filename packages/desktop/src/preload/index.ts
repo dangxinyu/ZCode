@@ -37,6 +37,7 @@ import type {
   BrowserViewScreenshotSurfaceReleasePayload,
   BrowserViewViewportChangedPayload,
   BrowserViewCloseTabNotification,
+  BrowserPanelBindingNotifyRequest,
   BrowserViewCloseTabRequest,
   BrowserViewResidencyReportPayload,
   BrowserViewResidencyTransitionPayload,
@@ -684,6 +685,8 @@ contextBridge.exposeInMainWorld("zcode", {
   }> => ipcRenderer.invoke(PlatformChannels.UserscriptFetchUrl, payload),
   browserViewCloseTab: (payload: BrowserViewCloseTabRequest): Promise<void> =>
     ipcRenderer.invoke(PlatformChannels.BrowserViewCloseTabFromRenderer, payload),
+  setBrowserPanelBinding: (payload: BrowserPanelBindingNotifyRequest): Promise<void> =>
+    ipcRenderer.invoke(PlatformChannels.BrowserPanelBindingFromRenderer, payload),
   browserViewReportResidency: (payload: BrowserViewResidencyReportPayload): Promise<void> =>
     ipcRenderer.invoke(PlatformChannels.BrowserViewReportResidency, payload),
   browserViewSuspendReady: (payload: { tabId: string; generation: number }): Promise<void> =>

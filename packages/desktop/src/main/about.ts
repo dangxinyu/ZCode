@@ -220,7 +220,8 @@ export async function showAboutDialog(
 ): Promise<MessageBoxReturnValue> {
   const { app, BrowserWindow } = await import("electron");
   const snapshot = createAboutSnapshot({
-    appVersion: app.getVersion(),
+    // 与请求头/关于页同口径：ZCODE_VERSION 在 dev 构建带 -dev 后缀，app.getVersion() 只有裸版本。
+    appVersion: ZCODE_VERSION || app.getVersion(),
     buildMetadata: readBuildMetadata(),
   });
   const aboutMessages = getAboutMessages(locale);

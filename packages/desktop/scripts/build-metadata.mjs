@@ -84,7 +84,11 @@ export function collectBuildMetadata() {
   const desktopPackageJson = readJson(resolve(desktopDir, "package.json"));
 
   return {
-    appVersion: normalizeVersion(rootPackageJson.version),
+    // 与 CLI build.mjs 的 ZCODE_DEV_BUILD 后缀同口径：dev 客户端请求头/关于页可辨识。
+    appVersion:
+      process.env.ZCODE_DEV_BUILD === "1"
+        ? `${normalizeVersion(rootPackageJson.version)}-dev`
+        : normalizeVersion(rootPackageJson.version),
     buildCommitId: resolveCommitId(),
     buildTime: new Date().toISOString(),
     electronBuilderVersion: resolveInstalledPackageVersion(

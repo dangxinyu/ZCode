@@ -1955,6 +1955,7 @@ export const WorkspaceShellLayout = memo(function WorkspaceShellLayoutComponent(
                             workspaceIdentity={workspaceIdentity}
                             remoteSessionId={workspaceRemoteSessionId}
                             browserSurfaceSupported={supportsEmbeddedBrowser === true}
+                            workspaceActive={isWorkspaceVisible}
                           />
                         </div>
                       </div>

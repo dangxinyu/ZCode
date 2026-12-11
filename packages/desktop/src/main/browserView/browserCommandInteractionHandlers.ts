@@ -10,6 +10,7 @@ import {
   modifiersBitmask,
   resolveRefCenter,
 } from "./browserCommandInput.js";
+import { syncCursorAt } from "./browserCommandCursor.js";
 import { CHECK_SCRIPT, ELEMENT_AT_POINT_SCRIPT, SELECT_SCRIPT } from "./browserCommandScripts.js";
 import { readState } from "./browserCommandState.js";
 import type { BrowserPoint, ControlledView } from "./browserCommandTypes.js";
@@ -141,9 +142,12 @@ export async function handleHover(
   command: Extract<BrowserCommand, { method: "hover" }>,
   done: BrowserCommandDone,
 ): Promise<BrowserCommandResult> {
-  // ref(经 resolveRefCenter) 或 (x,y) → CDP mouseMoved 触发 hover 态。
+  // ref(经 resolveRefCenter) 或 (x,y) → CDP mouseMoved 触发 hover 态。悬停态在渲染进程
+  // 驻留（记住最后鼠标位），后续非输入命令不打断它。dwellMs：到位后驻留等待，喂饱
+  // hover-intent 防抖菜单的计时器；默认不等待，保持既有调用即时返回。
   const center = await resolveCommandPoint(view, command, "hover");
   if (center.kind === "error") return done(center.error);
+  await syncCursorAt(view, center.point);
   await view.cdp.send("Input.dispatchMouseEvent", {
     type: "mouseMoved",
     x: center.point.cx,
@@ -152,6 +156,9 @@ export async function handleHover(
       ? { modifiers: modifiersBitmask(command.modifiers) }
       : {}),
   });
+  if (command.dwellMs) {
+    await new Promise((resolve) => setTimeout(resolve, command.dwellMs));
+  }
   return done({ ok: true, state: readState(view.webContents) });
 }
 
